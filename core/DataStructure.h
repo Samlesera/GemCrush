@@ -5,7 +5,13 @@
 #include "GameType.h"
 
 //用类实现，保护内部数据，防止修改 
-//1.定义顺序表存储结构SqList：用于保存检测出的匹配线段 
+
+//1.定义顺序表存储结构SqList：用于保存检测出的匹配线段
+
+//为什么匹配结果适合用顺序表存储？
+//棋盘大小固定，数量有限，主要操作是尾部插入和顺序遍历
+//顺序表尾部插入和按下标访问都是O(1) 
+
 class SqList
 {
 	private:
@@ -95,7 +101,7 @@ class SqStack
 			return true;
 		}
 		
-		//子函数4：出栈pop
+		//子函数5：出栈pop
 		bool pop(GemType &gem){
 			if(isEmpty()){
 				return false;
@@ -105,7 +111,7 @@ class SqStack
 			return true;
 		}
 		
-		//子函数5：读取栈顶元素
+		//子函数6：读取栈顶元素
 		bool getTop(GemType &gem) const{
 			if(isEmpty()){
 				return false;
@@ -116,12 +122,12 @@ class SqStack
 			return true;
 		}
 		
-		//子函数6：获取栈中元素数量
+		//子函数7：获取栈中元素数量
 		int getSize() const{
 			return top;
 		}
 		
-		//子函数7：清空栈
+		//子函数8：清空栈
 		void clear(){
 			top=0;
 		} 
@@ -208,40 +214,3 @@ class CirQueue
 };
 
 #endif
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

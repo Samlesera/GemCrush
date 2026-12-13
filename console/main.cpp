@@ -3,7 +3,7 @@
 
 void testSqList()
 {
-    printf("===== SeqList Test =====\n");
+    printf("===== SqList Test =====\n");
 
     SqList list;
 
@@ -38,7 +38,7 @@ void testSqList()
 
 void testSqStack()
 {
-    printf("\n===== SeqStack Test =====\n");
+    printf("\n===== SqStack Test =====\n");
 
     SqStack stack;
 
