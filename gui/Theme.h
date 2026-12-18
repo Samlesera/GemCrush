@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QEasingCurve>
 #include <QSize>
 
 namespace Theme {
@@ -30,6 +31,15 @@ inline constexpr double gridOpacity = 0.72;
 inline constexpr double gridWidthRatio = 0.019;
 inline constexpr double minGridWidth = 1.0, maxGridWidth = 2.0;
 inline constexpr double gemInset = 0.03;
+inline constexpr double dragThreshold = 0.20;
+inline const QColor hoverFill{255, 255, 255, 46};
+inline const QColor selectedFill{255, 226, 154, 56};
+inline constexpr int hoverInMs = 120, hoverOutMs = 100;
+inline constexpr double hoverScale = 1.06, liftRatio = 0.025, maxLift = 2.0;
+inline constexpr auto hoverEasing = QEasingCurve::OutCubic;
+inline const QColor selectionBorder{"#FFE29A"};
+inline constexpr double selectionWidth = 3.0, selectionInset = 0.045;
+inline constexpr double selectionRadius = 0.15;
 
 // Layout dimensions in cell units.
 inline constexpr double margin = 0.48, frame = 0.16, lip = 0.045;

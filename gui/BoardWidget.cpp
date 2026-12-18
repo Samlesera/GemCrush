@@ -3,12 +3,23 @@
 #include "GemRenderer.h"
 #include "Theme.h"
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QVariantAnimation>
+
+namespace {
+bool sameCell(Position a, Position b)
+{
+    return a.row == b.row && a.col == b.col;
+}
+}
 
 BoardWidget::BoardWidget(const Board& board, QWidget* parent)
     : QWidget(parent), board_(board)
 {
+    setMouseTracking(true);
+    setFocusPolicy(Qt::ClickFocus);
 }
 
 QRectF BoardWidget::boardRect() const
@@ -25,6 +36,206 @@ QRectF BoardWidget::cellRect(const QRectF& grid, int row, int col)
 {
     const double side = grid.width() / COL;
     return {grid.left() + col * side, grid.top() + row * side, side, side};
+}
+
+BoardWidget::Cell BoardWidget::positionAt(QPointF point) const
+{
+    const QRectF grid = boardRect();
+    if (grid.isEmpty() || point.x() < grid.left() || point.x() >= grid.right()
+        || point.y() < grid.top() || point.y() >= grid.bottom())
+        return std::nullopt;
+
+    const double side = grid.width() / COL;
+    Position pos{int((point.y() - grid.top()) / side),
+                 int((point.x() - grid.left()) / side)};
+    if (!board_.isValidPosition(pos))
+        return std::nullopt;
+    return pos;
+}
+
+void BoardWidget::highlight(Cell& current, Cell next)
+{
+    if ((!current && !next) || (current && next && sameCell(*current, *next)))
+        return;
+    for (const Cell& cell : {current, next}) {
+        if (cell)
+            update(cellRect(boardRect(), cell->row, cell->col).toAlignedRect());
+    }
+    current = next;
+}
+
+double BoardWidget::hoverProgress(Position cell) const
+{
+    if (auto* animation = transitions_.value(cell.row * COL + cell.col))
+        return animation->currentValue().toDouble();
+    return hovered_ && sameCell(*hovered_, cell) ? 1.0 : 0.0;
+}
+
+void BoardWidget::animateHover(Position cell, bool entering)
+{
+    if (!ordinary(cell))
+        return;
+    const int key = cell.row * COL + cell.col;
+    const double start = hoverProgress(cell);
+    const double end = entering ? 1.0 : 0.0;
+    auto* animation = transitions_.take(key);
+    if (animation)
+        animation->stop();
+    if (start == end) {
+        if (animation)
+            animation->deleteLater();
+        return;
+    }
+
+    if (!animation) {
+        animation = new QVariantAnimation(this);
+        connect(animation, &QVariantAnimation::valueChanged, this, [this, cell] {
+            update(cellRect(boardRect(), cell.row, cell.col).toAlignedRect());
+        });
+        connect(animation, &QVariantAnimation::finished, this, [this, key, animation] {
+            transitions_.remove(key);
+            animation->deleteLater();
+        });
+    }
+    transitions_.insert(key, animation);
+    animation->setStartValue(start);
+    animation->setEndValue(end);
+    animation->setDuration(entering ? Theme::hoverInMs : Theme::hoverOutMs);
+    animation->setEasingCurve(Theme::hoverEasing);
+    animation->start();
+}
+
+void BoardWidget::setHover(Cell next)
+{
+    if (hovered_ && next && sameCell(*hovered_, *next))
+        return;
+    // Sample both transitions before changing the steady-state hover target.
+    if (hovered_)
+        animateHover(*hovered_, false);
+    if (next)
+        animateHover(*next, true);
+    highlight(hovered_, next);
+}
+
+void BoardWidget::clearHover()
+{
+    for (auto* animation : transitions_) {
+        animation->stop();
+        animation->deleteLater();
+    }
+    transitions_.clear();
+    hovered_.reset();
+    update();
+}
+
+bool BoardWidget::ordinary(Position pos) const
+{
+    const GemType type = board_.getGem(pos);
+    return type != EMPTY && type != BOMB;
+}
+
+void BoardWidget::requestSwap(Position from, Position to)
+{
+    highlight(selected_, {});
+    if (board_.isValidPosition(to) && board_.isAdjacent(from, to)
+        && ordinary(from) && ordinary(to))
+        emit swapRequested(from, to);
+}
+
+void BoardWidget::clickCell(Position pos)
+{
+    if (!ordinary(pos) || (selected_ && sameCell(*selected_, pos)))
+        highlight(selected_, {});
+    else if (selected_ && board_.isAdjacent(*selected_, pos))
+        requestSwap(*selected_, pos);
+    else
+        highlight(selected_, pos);
+}
+
+bool BoardWidget::event(QEvent* e)
+{
+    switch (e->type()) {
+    case QEvent::WindowDeactivate:
+    case QEvent::FocusOut:
+    case QEvent::Hide:
+    case QEvent::UngrabMouse:
+        highlight(selected_, {});
+        press_.reset();
+        clearHover();
+        break;
+    case QEvent::Leave:
+    case QEvent::Resize:
+        press_.reset();
+        setHover({});
+        break;
+    default:
+        break;
+    }
+    return QWidget::event(e);
+}
+
+void BoardWidget::mousePressEvent(QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton)
+        return;
+    const Cell cell = positionAt(e->position());
+    setHover(cell);
+    if (cell)
+        press_ = Press{*cell, e->position()};
+    else {
+        press_.reset();
+        highlight(selected_, {});
+    }
+}
+
+void BoardWidget::mouseMoveEvent(QMouseEvent* e)
+{
+    const Cell cell = positionAt(e->position());
+    setHover(cell);
+    if (!press_)
+        return;
+    if (!cell || !(e->buttons() & Qt::LeftButton)) {
+        press_.reset();
+        highlight(selected_, {});
+        return;
+    }
+    const QPointF delta = e->position() - press_->point;
+    if (qMax(qAbs(delta.x()), qAbs(delta.y())) >= boardRect().width() / COL * Theme::dragThreshold)
+        press_->dragged = true;
+}
+
+void BoardWidget::mouseReleaseEvent(QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton || !press_)
+        return;
+    const Press start = *press_;
+    press_.reset();
+    const Cell end = positionAt(e->position());
+    setHover(end);
+    if (!end) {
+        highlight(selected_, {});
+        return;
+    }
+
+    const QPointF delta = e->position() - start.point;
+    const double dx = qAbs(delta.x()), dy = qAbs(delta.y());
+    const double threshold = boardRect().width() / COL * Theme::dragThreshold;
+    if (qMax(dx, dy) < threshold) {
+        if (!start.dragged && sameCell(start.cell, *end))
+            clickCell(start.cell);
+        return;
+    }
+
+    Position to = start.cell;
+    if (dx > dy)
+        to.col += delta.x() > 0 ? 1 : -1;
+    else if (dy > dx)
+        to.row += delta.y() > 0 ? 1 : -1;
+    else {
+        highlight(selected_, {});
+        return;
+    }
+    requestSwap(start.cell, to);
 }
 
 void BoardWidget::paintEvent(QPaintEvent*)
@@ -68,6 +279,13 @@ void BoardWidget::paintEvent(QPaintEvent*)
             const QRectF cell = cellRect(grid, row, col);
             if ((row + col) % 2)
                 p.fillRect(cell, Theme::squares[1]);
+            if (selected_ && sameCell(*selected_, {row, col}))
+                p.fillRect(cell, Theme::selectedFill);
+            else if (const double progress = hoverProgress({row, col}); progress > 0) {
+                QColor fill = Theme::hoverFill;
+                fill.setAlphaF(fill.alphaF() * progress);
+                p.fillRect(cell, fill);
+            }
         }
     }
 
@@ -84,11 +302,28 @@ void BoardWidget::paintEvent(QPaintEvent*)
     lineColor.setAlphaF(Theme::gridOpacity);
     p.fillPath(lines, lineColor);
 
+    if (selected_) {
+        const QRectF cell = cellRect(grid, selected_->row, selected_->col);
+        const double pad = qMax(width / 2 + Theme::selectionWidth / 2, side * Theme::selectionInset);
+        const double r = side * Theme::selectionRadius;
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Theme::selectionBorder, Theme::selectionWidth));
+        p.drawRoundedRect(cell.adjusted(pad, pad, -pad, -pad), r, r);
+    }
+
     const double inset = side * Theme::gemInset;
     for (int row = 0; row < ROW; ++row) {
         for (int col = 0; col < COL; ++col) {
             const QRectF cell = cellRect(grid, row, col);
-            drawGem(p, cell.adjusted(inset, inset, -inset, -inset), board_.getGem({row, col}));
+            const Position pos{row, col};
+            QRectF artwork = cell.adjusted(inset, inset, -inset, -inset);
+            const double progress = hoverProgress(pos);
+            if (progress > 0 && ordinary(pos) && !(selected_ && sameCell(*selected_, pos))) {
+                const double growth = artwork.width() * (Theme::hoverScale - 1) * progress / 2;
+                artwork.adjust(-growth, -growth, growth, growth);
+                artwork.translate(0, -qMin(Theme::maxLift, side * Theme::liftRatio) * progress);
+            }
+            drawGem(p, artwork, board_.getGem(pos));
         }
     }
 }

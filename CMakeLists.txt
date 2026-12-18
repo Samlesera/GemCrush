@@ -25,5 +25,6 @@ if(GEMCRUSH_BUILD_GUI)
         gui/BoardWidget.h gui/BoardWidget.cpp
         gui/GemRenderer.h gui/GemRenderer.cpp
     )
+    set_target_properties(GemCrushGui PROPERTIES AUTOMOC ON)
     target_link_libraries(GemCrushGui PRIVATE GemCrushCore Qt6::Widgets)
 endif()
