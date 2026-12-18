@@ -21,7 +21,7 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 .\build\GemCrushConsole.exe
 ```
 
-两个程序都链接静态库 GemCrushCore。GUI 打开标题为 GemCrush 的空白主窗口。新开终端时先重新执行环境准备，以便加载 Qt 和 MinGW 运行库。
+两个程序都链接静态库 GemCrushCore。GUI 打开标题为 GemCrush 的主窗口，显示由 Board::initBoard() 初始化的只读棋盘。缩放窗口不会重新生成棋盘。新开终端时先重新执行环境准备，以便加载 Qt 和 MinGW 运行库。
 
 ## 仅构建控制台
 
