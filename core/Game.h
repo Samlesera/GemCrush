@@ -22,6 +22,10 @@ class Game
 		
 		//4.关卡信息
 		Level level;
+		Level levels[MAX_LEVEL];
+		//用于记录当前是否处于连续闯关模式
+		//true表示已经成功加载5个关卡 false表示使用原来的单关模式 
+		bool inCampaign; 
 		
 		//5.剩余颜色目标
 		int target[COLOR_NUM+1];
@@ -109,6 +113,24 @@ class Game
 		
 		//18.子函数13：接收玩家点击炸弹操作
 		bool clickBomb(Position p); 
+		
+		//19.子函数14：关卡模式
+		
+		//读取关卡文件并开始第一关 
+		bool loadLevels(const char *path);
+		
+		//进入下一关
+		bool nextLevel();
+		//获取当前关卡编号
+		
+		int getLevelId() const{
+			return level.id;
+		} 
+		
+		//判断是否全部通关
+		bool isAllClear() const{
+			return inCampaign&&status==WIN&&level.id==MAX_LEVEL;
+		} 
 };
 
 #endif
