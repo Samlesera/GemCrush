@@ -33,6 +33,7 @@ void Game::restart(){
 	
 	//清空之前的匹配结果
 	lines.clear();
+	bombPending=false;	//避免重新开始时保留上一局未处理的炸弹请求 
 	//初始化游戏状态
 	status=PLAYING;
 	//等待玩家输入
@@ -115,7 +116,18 @@ void Game::clearRound(){
 	int removed[COLOR_NUM+1];
 	
 	//执行消除并获取消除总数
-	int count=eliminate.clearGem(board,lines,removed);
+	//int count=eliminate.clearGem(board,lines,removed);
+	//新版本需要考虑是否是玩家主动引爆炸弹
+	int count;
+	if(bombPending){
+		//玩家主动引爆炸弹
+		count=eliminate.explodeBomb(board,bombPos,removed);
+		bombPending=false;//恢复普通消除模式 
+	}else{
+		
+		//正常匹配消除
+		count=eliminate.clearGem(board,lines,removed); 
+	}
 	
 	//级联次数增加 
 	chain++; 
@@ -156,8 +168,20 @@ void Game::checkResult(){
 	}
 	
 	//目标未完成且步数耗尽
+	/*
 	else if(steps==0){
 		status=LOSE;
+	}*/
+	
+	else if(steps==0){
+		//还有炸弹可以点击
+		if(match.hasBomb(board)){
+			status=BOMB_ONLY;
+		}else{
+			
+			//没有炸弹，游戏失败 
+			status=LOSE;
+		}
 	}
 	
 	//游戏尚未结束但出现死局
@@ -222,3 +246,36 @@ void Game::nextStep(){
 		} 
 	}//switch
 } 
+
+//子函数13：接收玩家点击炸弹操作
+bool Game::clickBomb(Position p){
+	//必须处于等待输入阶段
+	if(phase!=WAIT_INPUT){
+		return false;
+	}
+	
+	//正常游戏或只允许使用炸弹
+	if(status!=PLAYING&&status!=BOMB_ONLY){
+		return false;
+	}
+	
+	//合法坐标且必须是炸弹
+	if(!board.isValidPosition(p)||board.getGem(p)!=BOMB){
+		return false;
+	}
+	
+	//保存炸弹坐标
+	bombPos=p;
+	
+	//标记本轮主动引爆
+	bombPending=true;
+	
+	//重置级联次数
+	chain=0;
+	
+	//直接进入消除阶段
+	phase=ELIMINATING;
+	
+	return true; 
+}
+//没有steps--是因为点击炸弹爆炸不消耗步数 

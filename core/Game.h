@@ -43,6 +43,12 @@ class Game
 		//子函数12：判断胜负及死局 
 		void checkResult();
 		
+		//是否正在等待主动引爆炸弹(false正常匹配消除 true玩家主动点击炸弹)
+		bool bombPending;
+		
+		//玩家点击的炸弹坐标
+		Position bombPos; 
+		
 	public:
 		
 		//9.子函数1：构造函数
@@ -99,7 +105,10 @@ class Game
 			}
 			
 			return target[color];
-		} 
+		}
+		
+		//18.子函数13：接收玩家点击炸弹操作
+		bool clickBomb(Position p); 
 };
 
 #endif
