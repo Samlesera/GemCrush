@@ -24,10 +24,16 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
     setFocusPolicy(Qt::ClickFocus);
     connect(timeline_, &QSequentialAnimationGroup::finished, this, [this] {
         if (!falls_.isEmpty()) {
+            const auto mode = gravityMode_;
             clearFalls();
             restoreHover();
             update();
-            emit fallingAnimationFinished();
+            if (mode == GravityMode::Combined)
+                emit gravityAnimationFinished();
+            else if (mode == GravityMode::Filling)
+                emit fillingAnimationFinished();
+            else
+                emit fallingAnimationFinished();
             return;
         }
         if (!disappearing_.isEmpty()) {
@@ -267,9 +273,23 @@ void BoardWidget::drawElimination(QPainter& p, const QRectF& grid) const
 
 bool BoardWidget::playFalling(const Board& before, const Board& after)
 {
-    if (animationBusy())
+    QList<Fall> moves;
+    if (animationBusy() || !appendFalls(before, after, moves))
         return false;
+    return startGravity(std::move(moves), GravityMode::Falling);
+}
 
+bool BoardWidget::playGravity(const Board& beforeFall, const Board& afterFall, const Board& afterFill)
+{
+    QList<Fall> moves;
+    if (animationBusy() || !appendFalls(beforeFall, afterFall, moves)
+        || !appendEntries(afterFall, afterFill, moves))
+        return false;
+    return startGravity(std::move(moves), GravityMode::Combined);
+}
+
+bool BoardWidget::appendFalls(const Board& before, const Board& after, QList<Fall>& moves)
+{
     const auto matches = [&after](Position pos, GemType expected) {
         const GemType actual = after.getGem(pos);
         if (actual == expected)
@@ -278,8 +298,6 @@ bool BoardWidget::playFalling(const Board& before, const Board& after)
                  pos.row, pos.col, expected, actual);
         return false;
     };
-    QList<Fall> moves;
-    double longest = 0;
     for (int col = 0; col < COL; ++col) {
         int gaps = 0;
         for (int row = ROW - 1; row >= 0; --row) {
@@ -293,24 +311,31 @@ bool BoardWidget::playFalling(const Board& before, const Board& after)
             const Position to{row + gaps, col};
             if (!matches(to, type))
                 return false;
-            if (gaps > 0) {
-                const double duration = Theme::fallUnitMs * std::sqrt(gaps);
-                moves.append(Fall{from, to, type, gaps, duration});
-                longest = qMax(longest, duration);
-            }
+            if (gaps > 0)
+                moves.append(Fall{from, to, type, gaps, 0});
         }
         for (int row = 0; row < gaps; ++row) {
             if (!matches({row, col}, EMPTY))
                 return false;
         }
     }
+    return true;
+}
+
+bool BoardWidget::startGravity(QList<Fall> moves, GravityMode mode)
+{
     if (moves.isEmpty())
         return false;
 
     clearInteraction();
+    gravityMode_ = mode;
     falls_.swap(moves);
-    for (const Fall& fall : std::as_const(falls_)) {
-        fallCells_.insert(fall.from.row * COL + fall.from.col);
+    double longest = 0;
+    for (Fall& fall : falls_) {
+        fall.durationMs = Theme::fallUnitMs * std::sqrt(fall.distance);
+        longest = qMax(longest, fall.durationMs);
+        if (fall.from.row >= 0)
+            fallCells_.insert(fall.from.row * COL + fall.from.col);
         fallCells_.insert(fall.to.row * COL + fall.to.col);
     }
     startBatch(qCeil(longest) + Theme::landingMs);
@@ -348,10 +373,36 @@ void BoardWidget::drawFalls(QPainter& p, const QRectF& grid) const
     }
 }
 
-bool BoardWidget::playFilling(const Board&, const Board&)
+bool BoardWidget::playFilling(const Board& before, const Board& after)
 {
-    // TODO(M4.3): Play filling from the supplied snapshots.
-    return false;
+    QList<Fall> moves;
+    if (animationBusy() || !appendEntries(before, after, moves))
+        return false;
+    return startGravity(std::move(moves), GravityMode::Filling);
+}
+
+bool BoardWidget::appendEntries(const Board& before, const Board& after, QList<Fall>& entries)
+{
+    for (int col = 0; col < COL; ++col) {
+        int gaps = 0;
+        while (gaps < ROW && before.getGem({gaps, col}) == EMPTY)
+            ++gaps;
+
+        for (int row = 0; row < ROW; ++row) {
+            const Position target{row, col};
+            const GemType old = before.getGem(target);
+            const GemType gem = after.getGem(target);
+            if (row < gaps && gem >= RED && gem <= GREEN) {
+                // Negative rows are visual coordinates used only by cellRect().
+                entries.append(Fall{{row - gaps, col}, target, gem, gaps, 0});
+            } else if (old == EMPTY || old != gem) {
+                qWarning("Invalid filling at (%d,%d): %d -> %d, top gaps: %d",
+                         row, col, old, gem, gaps);
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool BoardWidget::animationBusy() const

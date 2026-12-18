@@ -27,6 +27,7 @@ public:
     bool playElimination(const Board& before, const Board& after);
     bool playFalling(const Board& before, const Board& after);
     bool playFilling(const Board& before, const Board& after);
+    bool playGravity(const Board& beforeFall, const Board& afterFall, const Board& afterFill);
     bool animationBusy() const;
     void cancelAllAnimations();
     void setInputEnabled(bool enabled);
@@ -38,6 +39,7 @@ signals:
     void eliminationAnimationFinished();
     void fallingAnimationFinished();
     void fillingAnimationFinished();
+    void gravityAnimationFinished();
 
 protected:
     bool event(QEvent* event) override;
@@ -90,6 +92,11 @@ private:
         int distance;
         double durationMs;
     };
+    enum class GravityMode { Falling, Filling, Combined };
+    static bool appendFalls(const Board& before, const Board& after, QList<Fall>& moves);
+    static bool appendEntries(const Board& before, const Board& after, QList<Fall>& moves);
+    GravityMode gravityMode_ = GravityMode::Falling;
+    bool startGravity(QList<Fall> moves, GravityMode mode);
     QList<Fall> falls_;
     QSet<int> fallCells_;
     void clearFalls();

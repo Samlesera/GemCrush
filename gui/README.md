@@ -79,7 +79,7 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 |---|---|---|
 | `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 已实现 |
 | `playFalling(const Board& before, const Board& after)` | `fallingAnimationFinished()` | M4.2 已实现 |
-| `playFilling(const Board& before, const Board& after)` | `fillingAnimationFinished()` | M4.3 |
+| `playFilling(const Board& before, const Board& after)` | `fillingAnimationFinished()` | M4.3 已实现 |
 
 `before` 和 `after` 是阶段前后的独立快照，只需在调用期间有效。请在真实棋盘完成消除后、下一次重绘前调用 `playElimination(before, after)`，并让真实棋盘保持消除后的布局直到交接。控件只复制变化位置和原宝石类型。
 
@@ -91,4 +91,32 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 
 所有移动宝石同时开始下落，每颗的加速下落耗时为 `150 × √格数` 毫秒，随后各自播放 70 毫秒落地反馈。播放期间 `animationBusy()` 为真，`swapBusy()` 为假。最后一颗恢复原比例后，控件清理轨迹并发一次 `fallingAnimationFinished()`。可在完成槽内同步接续动画。取消和隐藏时清理轨迹并跳过完成通知，保留外部输入开关。
 
-M4.3 补充接口尚未实现，返回 `false`，不发完成信号。
+### M4.3 补充入场
+
+在真实棋盘完成补充后、下一次重绘前调用 `playFilling(before, after)`。传入下落完成后的棋盘和补充后的棋盘。保持真实棋盘处于补充后状态直至交接。快照只需在调用期间有效。
+
+每列顶部连续的 k 个空格必须全部变为普通宝石，其余格子须保持原值。控件从 after 读取类型，目标行 r 的宝石从视觉行 r − k 入场。整列同时移动 k 格，复用下落的加速与落地反馈，棋盘圆角边界裁剪顶部画面。
+
+### M4.3-R1 组合重力（正式流程推荐）
+
+```cpp
+bool playGravity(const Board& beforeFall, const Board& afterFall, const Board& afterFill);
+void gravityAnimationFinished(); // Qt signal
+```
+
+GameController 在 GUI 线程中按以下顺序交接。三个快照均按值复制。两步逻辑处理与启动播放之间应避免重绘或让出事件循环。
+
+1. 确认阶段为 `FALLING`、控件空闲，禁用玩家输入，保存消除后的 `beforeFall`。
+2. 调用一次 `nextStep()` 完成逻辑下落，保存 `afterFall`。
+3. 确认下一阶段为 `FILLING`。若阶段不符，停止该交接并核对后端状态。
+4. 再调用一次 `nextStep()` 完成逻辑补充，保存 `afterFill`。
+5. 调用 `playGravity(beforeFall, afterFall, afterFill)`。原有宝石和新宝石同时运动，中间快照只用于验证和计算轨迹。调用返回后可以释放快照。
+6. 返回 true 时保持真实棋盘为补充后的状态，等待一次 `gravityAnimationFinished()`，随后按后端阶段继续。组合播放只发这个完成信号。独立的 `playFalling` 和 `playFilling` 仍分别发送各自的完成信号。
+
+返回 false 时无需等待。确认无变化后可继续，忙碌时先协调当前动画，快照异常时根据诊断核对数据，避免重复推进已完成的逻辑阶段。中断或重新开始时先撤销本轮等待，调用 `cancelAllAnimations()`，丢弃旧快照并从当前真实棋盘重新同步。隐藏控件也会取消播放。取消后由控制器按当前阶段决定何时恢复输入。
+
+### 独立动画的交接
+
+交换使用 `playSwap` 和 `swapAnimationFinished`，另外三类使用上表的快照接口及对应信号。返回 true 表示已启动，正常完成时仅发送一次对应信号。忙碌、快照不符或没有可播放变化时返回 false，不排队也不发信号。补充快照不符时会报告首个差异坐标、前后类型和顶部空格数。
+
+除 Forward 保持终帧外，完成信号发出前控件已恢复空闲，可同步启动下一段。调用 `cancelAllAnimations()` 或隐藏控件会清除动画与交互状态，恢复真实棋盘显示，跳过被取消动画的完成通知。完成或取消均保留外部输入开关。
