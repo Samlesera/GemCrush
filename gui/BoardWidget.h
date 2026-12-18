@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QHash>
 #include <QSet>
+#include <QPointer>
 #include <optional>
 
 class Board;
@@ -31,8 +32,12 @@ public:
     bool animationBusy() const;
     void cancelAllAnimations();
     void setInputEnabled(bool enabled);
+    void pauseAnimations();
+    void resumeAnimations();
+    bool animationsPaused() const { return paused_; }
 
 signals:
+    void animationsPausedChanged(bool paused);
     void swapRequested(Position from, Position to);
     // Forward holds its final frame until releaseSwapFrame() acknowledges the handoff.
     void swapAnimationFinished();
@@ -43,6 +48,7 @@ signals:
 
 protected:
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -65,7 +71,14 @@ private:
     void resetSwap();
     void restoreHover();
     void clearInteraction();
-    bool acceptsInput() const { return inputEnabled_ && !animationBusy(); }
+    bool acceptsInput() const {
+        return inputEnabled_ && !paused_ && !animationBusy() && isVisible() && isEnabled();
+    }
+    void syncPause();
+    QPointer<QWidget> observedWindow_;
+    bool manualPause_ = false;
+    bool hidden_ = true;
+    bool paused_ = true;
     void drawSwap(QPainter& painter, const QRectF& grid) const;
 
     struct Motion {

@@ -56,7 +56,7 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
 
 bool BoardWidget::playSwap(Position from, Position to, GemType first, GemType second, SwapMode mode)
 {
-    if (animationBusy() || !board_.isAdjacent(from, to))
+    if (paused_ || animationBusy() || !board_.isAdjacent(from, to))
         return false;
 
     clearInteraction();
@@ -93,7 +93,7 @@ void BoardWidget::resetSwap()
 
 bool BoardWidget::playElimination(const Board& before, const Board& after)
 {
-    if (animationBusy())
+    if (paused_ || animationBusy())
         return false;
 
     QHash<int, GemType> changes;
@@ -274,7 +274,7 @@ void BoardWidget::drawElimination(QPainter& p, const QRectF& grid) const
 bool BoardWidget::playFalling(const Board& before, const Board& after)
 {
     QList<Fall> moves;
-    if (animationBusy() || !appendFalls(before, after, moves))
+    if (paused_ || animationBusy() || !appendFalls(before, after, moves))
         return false;
     return startGravity(std::move(moves), GravityMode::Falling);
 }
@@ -282,7 +282,7 @@ bool BoardWidget::playFalling(const Board& before, const Board& after)
 bool BoardWidget::playGravity(const Board& beforeFall, const Board& afterFall, const Board& afterFill)
 {
     QList<Fall> moves;
-    if (animationBusy() || !appendFalls(beforeFall, afterFall, moves)
+    if (paused_ || animationBusy() || !appendFalls(beforeFall, afterFall, moves)
         || !appendEntries(afterFall, afterFill, moves))
         return false;
     return startGravity(std::move(moves), GravityMode::Combined);
@@ -376,7 +376,7 @@ void BoardWidget::drawFalls(QPainter& p, const QRectF& grid) const
 bool BoardWidget::playFilling(const Board& before, const Board& after)
 {
     QList<Fall> moves;
-    if (animationBusy() || !appendEntries(before, after, moves))
+    if (paused_ || animationBusy() || !appendEntries(before, after, moves))
         return false;
     return startGravity(std::move(moves), GravityMode::Filling);
 }
@@ -604,6 +604,45 @@ void BoardWidget::clickCell(Position pos)
         highlight(selected_, pos);
 }
 
+void BoardWidget::pauseAnimations()
+{
+    manualPause_ = true;
+    syncPause();
+}
+
+void BoardWidget::resumeAnimations()
+{
+    manualPause_ = false;
+    syncPause();
+}
+
+void BoardWidget::syncPause()
+{
+    const bool pause = manualPause_ || hidden_ || window()->isMinimized();
+    if (paused_ == pause)
+        return;
+    paused_ = pause;
+    if (paused_) {
+        clearInteraction();
+        if (timeline_->state() == QAbstractAnimation::Running)
+            timeline_->pause();
+    } else {
+        // A held Forward frame or a cancelled animation has a stopped timeline.
+        if (timeline_->state() == QAbstractAnimation::Paused)
+            timeline_->resume();
+        restoreHover();
+        update();
+    }
+    emit animationsPausedChanged(paused_);
+}
+
+bool BoardWidget::eventFilter(QObject* watched, QEvent* e)
+{
+    if (watched == observedWindow_ && e->type() == QEvent::WindowStateChange)
+        syncPause();
+    return false;
+}
+
 bool BoardWidget::event(QEvent* e)
 {
     if (!acceptsInput() && (e->type() == QEvent::MouseButtonPress
@@ -613,7 +652,27 @@ bool BoardWidget::event(QEvent* e)
         return true;
     switch (e->type()) {
     case QEvent::Hide:
-        cancelAllAnimations();
+        hidden_ = true;
+        syncPause();
+        break;
+    case QEvent::Show:
+    case QEvent::ParentChange: {
+        // Show also covers reparenting an ancestor while this child was hidden.
+        QWidget* top = window();
+        if (observedWindow_ != top) {
+            if (observedWindow_)
+                observedWindow_->removeEventFilter(this);
+            observedWindow_ = top == this ? nullptr : top;
+            if (observedWindow_)
+                observedWindow_->installEventFilter(this);
+        }
+        if (e->type() == QEvent::Show)
+            hidden_ = false;
+        syncPause();
+        break;
+    }
+    case QEvent::WindowStateChange:
+        syncPause();
         break;
     case QEvent::WindowDeactivate:
     case QEvent::FocusOut:
