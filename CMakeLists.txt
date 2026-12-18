@@ -10,6 +10,8 @@ option(GEMCRUSH_BUILD_GUI "Build the Qt Widgets application" ON)
 add_library(GemCrushCore STATIC
     core/Board.cpp
     core/Board.h
+    core/Match.cpp
+    core/Match.h
     core/DataStructure.h
     core/GameType.h
 )

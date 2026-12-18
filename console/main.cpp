@@ -4,6 +4,7 @@
 
 #include "../core/DataStructure.h"
 #include "../core/Board.h"
+#include "../core/Match.h"
 
 //==================================================
 // 第二阶段：基础数据结构测试
@@ -344,128 +345,352 @@ void testBoard()
 }
 
 
-// 9.玩家手动交换宝石
-void testPlay()
+//==================================================
+// 第四阶段：匹配检测
+//==================================================
+
+// 构造坐标。这样写也兼容 Dev-C++ 默认的旧版 C++ 标准。
+Position pos(int row, int col)
 {
-    Board board;
+    Position p = {row, col};
+    return p;
+}
 
-    board.initBoard();
+// 每条测试输出结果，并累计本次选择的通过数。
+int total = 0;
+int passed = 0;
 
-    while(true)
+void check(bool ok, const char *name)
+{
+    total++;
+    if(ok) passed++;
+    printf("[%s] %s\n", ok ? "PASS" : "FAIL", name);
+}
+
+// 读取顺序表中的每一条匹配线段。长连只打印一次。
+void printLines(const SqList &list)
+{
+    printf("Lines: %d\n", list.getLength());
+    for(int i = 0; i < list.getLength(); i++)
     {
-        printBoard(board);
-
-        Position p1;
-
-        // 输入需要操作的宝石坐标
-        printf("Enter row and column (-1 -1 to exit): ");
-
-        if(scanf("%d%d", &p1.row, &p1.col) != 2)
+        MatchLine line;
+        if(list.get(i, line))
         {
-            break;
-        }
-
-        // 输入-1 -1退出
-        if(p1.row == -1 && p1.col == -1)
-        {
-            break;
-        }
-
-        // 判断坐标是否合法
-        if(!board.isValidPosition(p1))
-        {
-            printf("Invalid position!\n");
-            continue;
-        }
-
-        char dir;
-
-        // 输入滑动方向
-        printf("Enter direction (W/A/S/D): ");
-
-        if(scanf(" %c", &dir) != 1)
-        {
-            break;
-        }
-
-        Position p2 = p1;
-
-        // 根据方向计算目标坐标
-        switch(dir)
-        {
-            case 'W':
-            case 'w':
-                p2.row--;
-                break;
-
-            case 'S':
-            case 's':
-                p2.row++;
-                break;
-
-            case 'A':
-            case 'a':
-                p2.col--;
-                break;
-
-            case 'D':
-            case 'd':
-                p2.col++;
-                break;
-
-            default:
-                printf("Invalid direction!\n");
-                continue;
-        }
-
-        // 判断目标位置是否越界
-        if(!board.isValidPosition(p2))
-        {
-            printf("Out of bounds!\n");
-            continue;
-        }
-
-        // 执行交换
-        if(board.swapGem(p1, p2))
-        {
-            printf("Swap successful!\n");
-        }
-        else
-        {
-            printf("Swap failed!\n");
+            printf("  %c  (%d,%d)  %s  length=%d\n",
+                   gemToChar(line.color), line.start.row, line.start.col,
+                   line.horizontal ? "Horizontal" : "Vertical", line.length);
         }
     }
 }
 
+// 只要顺序表中存在指定线段就算通过，不要求横线一定排在竖线前面。
+bool containsLine(const SqList &list, Position p, GemType color,
+                  int length, bool horizontal)
+{
+    for(int i = 0; i < list.getLength(); i++)
+    {
+        MatchLine line;
+        if(list.get(i, line) && line.start.row == p.row &&
+           line.start.col == p.col && line.color == color &&
+           line.length == length && line.horizontal == horizontal)
+            return true;
+    }
+    return false;
+}
 
-//==================================================
-// 主函数：控制台测试菜单
-//==================================================
+// 4. 横向、纵向、长连、边界及非普通宝石
+void testLines()
+{
+    printf("\n===== 4. Find matches =====\n");
+    Board board;
+    Match match;
+    SqList list;
+    check(!match.findMatch(board, list) && list.isEmpty(), "Empty board");
+
+    for(int j = 0; j < 3; j++) board.setGem(pos(0, j), RED);
+    for(int j = 1; j <= 4; j++) board.setGem(pos(3, j), BLUE);
+    for(int i = 3; i < ROW; i++) board.setGem(pos(i, 7), GREEN);
+    for(int j = 0; j < 3; j++) board.setGem(pos(6, j), BOMB);
+
+    printBoard(board);
+    bool found = match.findMatch(board, list);
+    printLines(list);
+    check(found && list.getLength() == 3, "Exactly 3 lines, ignore bombs");
+    check(containsLine(list, pos(0, 0), RED, 3, true), "Red horizontal 3");
+    check(containsLine(list, pos(3, 1), BLUE, 4, true), "Blue horizontal 4");
+    check(containsLine(list, pos(3, 7), GREEN, 5, false), "Green vertical 5 at edge");
+
+    Board other;
+    other.setGem(pos(0, 0), RED);
+    other.setGem(pos(1, 1), RED);
+    other.setGem(pos(2, 2), RED);
+    check(!match.findMatch(other, list) && list.isEmpty(), "Ignore diagonal, clear old list");
+
+    for(int j = 0; j < COL; j++) other.setGem(pos(7, j), YELLOW);
+    check(match.findMatch(other, list) && list.getLength() == 1 &&
+          containsLine(list, pos(7, 0), YELLOW, COL, true), "Full row is one line");
+
+    other.setGem(pos(7, 3), EMPTY);
+    check(match.findMatch(other, list) && list.getLength() == 2 &&
+          containsLine(list, pos(7, 0), YELLOW, 3, true) &&
+          containsLine(list, pos(7, 4), YELLOW, 4, true), "Gap splits a row into 3 and 4");
+}
+
+// 四种颜色循环排列。每行每列都没有重复相邻项，交换也无法形成三连。
+void makeDeadBoard(Board &board)
+{
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+            board.setGem(pos(i, j), (GemType)(RED + (i + j) % COLOR_NUM));
+}
+
+// 固定测试棋盘。前两行开头为 R Y R 和 Y R G。
+// 将 (0,1) 向下滑动，就能得到横向 R R R。
+void makeDemoBoard(Board &board)
+{
+    makeDeadBoard(board);
+    board.setGem(pos(0, 2), RED);
+    board.setGem(pos(1, 1), RED);
+}
+
+bool sameBoard(const Board &a, const Board &b)
+{
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+            if(a.getGem(pos(i, j)) != b.getGem(pos(i, j))) return false;
+    return true;
+}
+
+// 5. 先试交换，再在原棋盘上真正交换
+void testSwaps()
+{
+    printf("\n===== 5. Swap rules =====\n");
+    Board board;
+    Match match;
+    SqList list;
+    makeDemoBoard(board);
+    Board before = board;
+    Position a = pos(0, 1);
+    Position b = pos(1, 1);
+    printBoard(board);
+
+    check(!match.findMatch(board, list), "No match before swap");
+    check(match.canSwap(board, a, b), "Valid downward swap");
+    check(match.canSwap(board, b, a), "Valid reverse input");
+    check(!match.canSwap(board, pos(0, 0), a), "Adjacent but no match");
+    check(!match.canSwap(board, pos(0, 0), b), "Reject diagonal");
+    check(!match.canSwap(board, a, pos(2, 1)), "Reject distant cells");
+    check(!match.canSwap(board, a, pos(-1, 1)), "Reject out of bounds");
+    check(!match.canSwap(board, a, a), "Reject same cell");
+    check(sameBoard(board, before), "canSwap leaves all 64 cells unchanged");
+
+    bool moved = match.canSwap(board, a, b) && board.swapGem(a, b);
+    printf("After (0,1) S:\n");
+    printBoard(board);
+    bool found = match.findMatch(board, list);
+    printLines(list);
+    check(moved && found && list.getLength() == 1 &&
+          containsLine(list, pos(0, 0), RED, 3, true), "Real swap creates red 3");
+    check(!match.canSwap(board, pos(7, 6), pos(7, 7)), "Ignore unrelated old match");
+    check(!match.canSwap(board, pos(0, 0), a), "Reject same color");
+
+    board = before;
+    board.setGem(b, EMPTY);
+    check(!match.canSwap(board, a, b), "Reject empty cell");
+    board.setGem(b, BOMB);
+    check(!match.canSwap(board, a, b), "Reject bomb swap");
+}
+
+// 6. 在空棋盘上放置两条蓝色线段，再用实际扫描结果验证交点。
+// 横线在第 3 行，竖线在第 3 列。改变各自的起点就能改变形状。
+void testShape(const char *name, int left, int top, int width, bool expected)
+{
+    Board board;
+    Match match;
+    SqList list;
+    for(int j = left; j < left + width; j++) board.setGem(pos(3, j), BLUE);
+    for(int i = top; i < top + 3; i++) board.setGem(pos(i, 3), BLUE);
+    printf("\n%s\n", name);
+    printBoard(board);
+    match.findMatch(board, list);
+    printLines(list);
+
+    MatchLine first, second;
+    Position cross = {-1, -1};
+    if(list.getLength() != 2 || !list.get(0, first) || !list.get(1, second))
+    {
+        check(false, name);
+        return;
+    }
+    bool special = match.checkSpecial(first, second, cross);
+    if(special) printf("Bomb position: (%d,%d)\n", cross.row, cross.col);
+    else printf("No bomb\n");
+    check(special == expected && (!special || (cross.row == 3 && cross.col == 3)), name);
+}
+
+void testSpecial()
+{
+    printf("\n===== 6. Special shapes =====\n");
+    testShape("T", 2, 3, 3, true);
+    testShape("Upside-down T", 2, 1, 3, true);
+    testShape("Sideways T (right arm)", 3, 2, 3, true);
+    testShape("Sideways T (left arm)", 1, 2, 3, true);
+    testShape("Plus", 2, 2, 3, true);
+    testShape("L", 3, 3, 3, false);
+    testShape("T with horizontal 4", 1, 3, 4, true);
+
+    Match match;
+    Position cross;
+    MatchLine h = {{3, 2}, RED, 3, true};
+    MatchLine v = {{2, 3}, BLUE, 3, false};
+    check(!match.checkSpecial(h, v, cross), "Different colors");
+    v.color = RED;
+    check(match.checkSpecial(v, h, cross) && cross.row == 3 && cross.col == 3,
+          "Vertical line first");
+    v.start.col = 7;
+    check(!match.checkSpecial(h, v, cross), "Lines do not intersect");
+    v.horizontal = true;
+    v.start.col = 2;
+    check(!match.checkSpecial(h, v, cross), "Parallel lines");
+}
+
+// 7. 区分死局、可滑动和只有炸弹可点击三种情况
+void testMoves()
+{
+    printf("\n===== 7. Available actions =====\n");
+    Board board;
+    Match match;
+    SqList list;
+    makeDeadBoard(board);
+    printBoard(board);
+    check(!match.findMatch(board, list) && !match.hasBomb(board) &&
+          !match.hasValidMove(board), "Full board with no legal action");
+
+    board.setGem(pos(7, 7), BOMB);
+    check(match.hasBomb(board), "Bomb at bottom right");
+    check(match.hasValidMove(board), "A bomb can be clicked even without swaps");
+
+    makeDemoBoard(board);
+    check(!match.hasBomb(board) && match.hasValidMove(board), "Legal swap without bombs");
+
+    bool stable = true;
+    int playable = 0;
+    for(int i = 0; i < 100; i++)
+    {
+        board.initBoard();
+        if(match.findMatch(board, list)) stable = false;
+        if(match.hasValidMove(board)) playable++;
+    }
+    check(stable, "100 random boards without initial matches");
+    // initBoard 只排除了初始三连。是否有走法要另外检查。
+    printf("Random boards with a move: %d/100 (observation only)\n", playable);
+}
+
+// 3 和 9 共用一个手动测试入口。一行输入三个值，例如 0 1 S。
+void testPlay(bool fixedBoard)
+{
+    Board board;
+    Match match;
+    SqList list;
+    if(fixedBoard)
+    {
+        makeDemoBoard(board);
+        printf("\nTry 0 0 D (invalid), then 0 1 S (valid).\n");
+    }
+    else
+    {
+        // 只在测试入口筛选随机开局，最多试 100 次。
+        int i;
+        for(i = 0; i < 100; i++)
+        {
+            board.initBoard();
+            if(!match.findMatch(board, list) && match.hasValidMove(board))
+                break;
+        }
+        if(i == 100)
+        {
+            printf("Could not get a playable board.\n");
+            return;
+        }
+    }
+
+    printBoard(board);
+    while(true)
+    {
+        char input[80], dir, extra;
+        Position a;
+        printf("Row col W/A/S/D (or -1 -1 to return): ");
+        if(!fgets(input, sizeof(input), stdin)) return;
+        int n = sscanf(input, "%3d %3d %c %c", &a.row, &a.col, &dir, &extra);
+        if(n == 2 && a.row == -1 && a.col == -1) return;
+        if(n != 3 || !board.isValidPosition(a))
+        {
+            printf("Invalid input. Example: 0 1 S\n");
+            continue;
+        }
+        Position b = a;
+        switch(dir)
+        {
+            case 'W': case 'w': b.row--; break;
+            case 'S': case 's': b.row++; break;
+            case 'A': case 'a': b.col--; break;
+            case 'D': case 'd': b.col++; break;
+            default: printf("Invalid direction!\n"); continue;
+        }
+        if(!board.isValidPosition(b))
+        {
+            printf("Out of bounds!\n");
+            continue;
+        }
+        if(!match.canSwap(board, a, b))
+        {
+            printf("Invalid swap. Board unchanged.\n");
+            printBoard(board);
+            continue;
+        }
+
+        // 只有判断通过，才修改原棋盘。第五阶段再处理消除与下落。
+        if(!board.swapGem(a, b))
+        {
+            printf("Swap failed!\n");
+            return;
+        }
+        printf("Swap successful!\n");
+        printBoard(board);
+        match.findMatch(board, list);
+        printLines(list);
+        return;
+    }
+}
 
 int main()
 {
-    // 设置随机数种子，整个程序只设置一次
     srand((unsigned int)time(NULL));
-
-    int choice;
-
     while(true)
     {
-        printf("\n");
-        printf("========== GemCrush ==========\n");
-        printf("1. Data Structure Test\n");
-        printf("2. Board Test\n");
-        printf("3. Manual Swap Test\n");
+        printf("\n========== GemCrush ==========\n");
+        printf("1. Data structure demo\n");
+        printf("2. Board demo (raw swaps)\n");
+        printf("3. Manual swap (fixed board)\n");
+        printf("4. Find matches\n");
+        printf("5. Swap rules\n");
+        printf("6. Special shapes\n");
+        printf("7. Dead board and bombs\n");
+        printf("8. Run all Match tests (4-7)\n");
+        printf("9. Manual swap (random board)\n");
         printf("0. Exit\n");
-        printf("==============================\n");
-
         printf("Enter your choice: ");
 
-        if(scanf("%d", &choice) != 1)
+        char input[80], extra;
+        int choice;
+        if(!fgets(input, sizeof(input), stdin)) return 0;
+        if(sscanf(input, "%1d %c", &choice, &extra) != 1)
         {
-            return 1;
+            printf("Invalid choice!\n");
+            continue;
         }
 
+        total = passed = 0;
         switch(choice)
         {
             case 1:
@@ -475,23 +700,24 @@ int main()
                 testQueueCircle();
                 testBoundary();
                 break;
-
-            case 2:
-                testBoard();
+            case 2: testBoard(); break;
+            case 3: testPlay(true); break;
+            case 4: testLines(); break;
+            case 5: testSwaps(); break;
+            case 6: testSpecial(); break;
+            case 7: testMoves(); break;
+            case 8:
+                testLines();
+                testSwaps();
+                testSpecial();
+                testMoves();
                 break;
-
-            case 3:
-                testPlay();
-                break;
-
-            case 0:
-                printf("Goodbye!\n");
-                return 0;
-
-            default:
-                printf("Invalid choice!\n");
+            case 9: testPlay(false); break;
+            case 0: printf("Goodbye!\n"); return 0;
+            default: printf("Invalid choice!\n");
         }
+        if(total > 0)
+            printf("\nResult: %d/%d PASS, %d FAIL\n", passed, total, total - passed);
     }
-
-    return 0;
 }
+
