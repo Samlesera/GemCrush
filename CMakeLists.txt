@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(GEMCRUSH_BUILD_GUI "Build the Qt Widgets application" ON)
 
+configure_file(data/levels.txt data/levels.txt COPYONLY)
+
 add_library(GemCrushCore STATIC
     core/Board.cpp
     core/Board.h
