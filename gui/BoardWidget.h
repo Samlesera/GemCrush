@@ -7,6 +7,7 @@
 
 class Board;
 class QVariantAnimation;
+class QSequentialAnimationGroup;
 
 class BoardWidget final : public QWidget
 {
@@ -15,8 +16,16 @@ public:
     // The caller owns the board and must keep it alive for this widget.
     explicit BoardWidget(const Board& board, QWidget* parent = nullptr);
 
+    enum class SwapMode { Forward, Reverse, RoundTrip };
+    bool playSwap(Position from, Position to, GemType first, GemType second, SwapMode mode);
+    void cancelSwap();
+    void releaseSwapFrame();
+    bool swapBusy() const { return motion_.has_value(); }
+
 signals:
     void swapRequested(Position from, Position to);
+    // Forward holds its final frame until releaseSwapFrame() acknowledges the handoff.
+    void swapAnimationFinished();
 
 protected:
     bool event(QEvent* event) override;
@@ -39,6 +48,18 @@ private:
     bool ordinary(Position pos) const;
     void clickCell(Position pos);
     void requestSwap(Position from, Position to);
+    void resetSwap();
+    void drawSwap(QPainter& painter, const QRectF& grid) const;
+
+    struct Motion {
+        Position from, to;
+        GemType first, second;
+        SwapMode mode;
+        double progress;
+        bool holding = false;
+    };
+    std::optional<Motion> motion_;
+    QSequentialAnimationGroup* timeline_;
 
     const Board& board_;
     Cell hovered_, selected_;

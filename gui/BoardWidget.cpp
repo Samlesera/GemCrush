@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSequentialAnimationGroup>
 #include <QVariantAnimation>
 
 namespace {
@@ -16,10 +17,89 @@ bool sameCell(Position a, Position b)
 }
 
 BoardWidget::BoardWidget(const Board& board, QWidget* parent)
-    : QWidget(parent), board_(board)
+    : QWidget(parent), timeline_(new QSequentialAnimationGroup(this)), board_(board)
 {
     setMouseTracking(true);
     setFocusPolicy(Qt::ClickFocus);
+    connect(timeline_, &QSequentialAnimationGroup::finished, this, [this] {
+        if (motion_->mode == SwapMode::Forward) {
+            motion_->holding = true;
+            update();
+        } else {
+            resetSwap();
+        }
+        emit swapAnimationFinished();
+    });
+}
+
+bool BoardWidget::playSwap(Position from, Position to, GemType first, GemType second, SwapMode mode)
+{
+    if (swapBusy() || !board_.isAdjacent(from, to))
+        return false;
+
+    press_.reset();
+    selected_.reset();
+    clearHover();
+    motion_ = Motion{from, to, first, second, mode, mode == SwapMode::Reverse ? 1.0 : 0.0};
+    timeline_->clear();
+    auto addLeg = [this](double start, double end, int duration) {
+        auto* leg = new QVariantAnimation;
+        leg->setStartValue(start);
+        leg->setEndValue(end);
+        leg->setDuration(duration);
+        leg->setEasingCurve(Theme::swapEasing);
+        connect(leg, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+            motion_->progress = value.toDouble();
+            update();
+        });
+        timeline_->addAnimation(leg);
+    };
+    if (mode != SwapMode::Reverse)
+        addLeg(0, 1, Theme::swapForwardMs);
+    if (mode == SwapMode::RoundTrip)
+        timeline_->addPause(Theme::swapPauseMs);
+    if (mode != SwapMode::Forward)
+        addLeg(1, 0, Theme::swapReturnMs);
+    timeline_->start();
+    return true;
+}
+
+void BoardWidget::resetSwap()
+{
+    motion_.reset();
+    if (isVisible() && isActiveWindow() && underMouse())
+        setHover(positionAt(mapFromGlobal(QCursor::pos())));
+    update();
+}
+
+void BoardWidget::cancelSwap()
+{
+    if (motion_) {
+        timeline_->stop();
+        resetSwap();
+    }
+}
+
+void BoardWidget::releaseSwapFrame()
+{
+    if (motion_ && motion_->holding)
+        resetSwap();
+}
+
+void BoardWidget::drawSwap(QPainter& painter, const QRectF& grid) const
+{
+    const auto& m = *motion_;
+    const QRectF a = cellRect(grid, m.from.row, m.from.col);
+    const QRectF b = cellRect(grid, m.to.row, m.to.col);
+    const double t = m.progress;
+    const double side = a.width();
+    const double arc = 4 * t * (1 - t) * side * Theme::swapArc;
+    const QPointF bend = m.from.row == m.to.row ? QPointF(0, -arc) : QPointF(-arc, 0);
+    const QPointF shift = (b.center() - a.center()) * t + bend;
+    const double pad = side * Theme::gemInset;
+    // Keep the originating gem in front throughout both legs.
+    drawGem(painter, b.adjusted(pad, pad, -pad, -pad).translated(-shift), m.second);
+    drawGem(painter, a.adjusted(pad, pad, -pad, -pad).translated(shift), m.first);
 }
 
 QRectF BoardWidget::boardRect() const
@@ -154,6 +234,13 @@ void BoardWidget::clickCell(Position pos)
 
 bool BoardWidget::event(QEvent* e)
 {
+    if (e->type() == QEvent::Hide)
+        cancelSwap();
+    if (swapBusy() && (e->type() == QEvent::MouseButtonPress
+                       || e->type() == QEvent::MouseButtonDblClick
+                       || e->type() == QEvent::MouseMove
+                       || e->type() == QEvent::MouseButtonRelease))
+        return true;
     switch (e->type()) {
     case QEvent::WindowDeactivate:
     case QEvent::FocusOut:
@@ -316,6 +403,8 @@ void BoardWidget::paintEvent(QPaintEvent*)
         for (int col = 0; col < COL; ++col) {
             const QRectF cell = cellRect(grid, row, col);
             const Position pos{row, col};
+            if (motion_ && (sameCell(pos, motion_->from) || sameCell(pos, motion_->to)))
+                continue;
             QRectF artwork = cell.adjusted(inset, inset, -inset, -inset);
             const double progress = hoverProgress(pos);
             if (progress > 0 && ordinary(pos) && !(selected_ && sameCell(*selected_, pos))) {
@@ -326,4 +415,6 @@ void BoardWidget::paintEvent(QPaintEvent*)
             drawGem(p, artwork, board_.getGem(pos));
         }
     }
+    if (motion_)
+        drawSwap(p, grid);
 }
