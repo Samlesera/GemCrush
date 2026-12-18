@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <QImage>
 #include <QHash>
+#include <QSet>
 #include <optional>
 
 class Board;
@@ -83,6 +84,17 @@ private:
     QHash<GemType, QList<Fragment>> fragments_;
     static QList<Fragment> splitGem(GemType type);
     void drawElimination(QPainter& painter, const QRectF& grid) const;
+    struct Fall {
+        Position from, to;
+        GemType type;
+        int distance;
+        double durationMs;
+    };
+    QList<Fall> falls_;
+    QSet<int> fallCells_;
+    void clearFalls();
+    void drawFalls(QPainter& painter, const QRectF& grid) const;
+    void startBatch(int durationMs);
     QSequentialAnimationGroup* timeline_;
 
     const Board& board_;

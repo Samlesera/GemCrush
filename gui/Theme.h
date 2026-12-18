@@ -40,6 +40,8 @@ inline constexpr auto hoverEasing = QEasingCurve::OutCubic;
 inline constexpr int swapForwardMs = 250, swapPauseMs = 100, swapReturnMs = 220;
 inline constexpr double swapArc = 0.06;
 inline constexpr auto swapEasing = QEasingCurve::InOutCubic;
+inline constexpr int fallUnitMs = 150, landingMs = 70;
+inline constexpr double landingSquash = 0.05, landingStretch = 0.03;
 
 inline constexpr int chargeMs = 45, fractureMs = 80, fadeMs = 210, eliminationMs = 340;
 inline constexpr double peakScale = 1.10, glintRadius = 0.31, glintOpacity = 0.60;

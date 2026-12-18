@@ -8,6 +8,7 @@
 #include <QPainterPath>
 #include <QSequentialAnimationGroup>
 #include <QVariantAnimation>
+#include <cmath>
 
 namespace {
 bool sameCell(Position a, Position b)
@@ -22,6 +23,13 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::ClickFocus);
     connect(timeline_, &QSequentialAnimationGroup::finished, this, [this] {
+        if (!falls_.isEmpty()) {
+            clearFalls();
+            restoreHover();
+            update();
+            emit fallingAnimationFinished();
+            return;
+        }
         if (!disappearing_.isEmpty()) {
             disappearing_.clear();
             fragments_.clear();
@@ -106,15 +114,20 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
             fragments_.insert(type, splitGem(type));
     }
     disappearing_.swap(changes);
+    startBatch(Theme::eliminationMs);
+    return true;
+}
+
+void BoardWidget::startBatch(int durationMs)
+{
     timeline_->clear();
     auto* batch = new QVariantAnimation;
-    batch->setDuration(Theme::eliminationMs);
+    batch->setDuration(durationMs);
     batch->setStartValue(0.0);
-    batch->setEndValue(1.0);
+    batch->setEndValue(double(durationMs));
     connect(batch, &QVariantAnimation::valueChanged, this, [this] { update(); });
     timeline_->addAnimation(batch);
     timeline_->start();
-    return true;
 }
 
 QList<BoardWidget::Fragment> BoardWidget::splitGem(GemType type)
@@ -252,10 +265,87 @@ void BoardWidget::drawElimination(QPainter& p, const QRectF& grid) const
     p.restore();
 }
 
-bool BoardWidget::playFalling(const Board&, const Board&)
+bool BoardWidget::playFalling(const Board& before, const Board& after)
 {
-    // TODO(M4.2): Play falling from the supplied snapshots.
-    return false;
+    if (animationBusy())
+        return false;
+
+    const auto matches = [&after](Position pos, GemType expected) {
+        const GemType actual = after.getGem(pos);
+        if (actual == expected)
+            return true;
+        qWarning("Invalid falling snapshot at (%d,%d): expected %d, got %d",
+                 pos.row, pos.col, expected, actual);
+        return false;
+    };
+    QList<Fall> moves;
+    double longest = 0;
+    for (int col = 0; col < COL; ++col) {
+        int gaps = 0;
+        for (int row = ROW - 1; row >= 0; --row) {
+            const Position from{row, col};
+            const GemType type = before.getGem(from);
+            if (type == EMPTY) {
+                ++gaps;
+                continue;
+            }
+            // Column order identifies each gem even when adjacent colors coincide.
+            const Position to{row + gaps, col};
+            if (!matches(to, type))
+                return false;
+            if (gaps > 0) {
+                const double duration = Theme::fallUnitMs * std::sqrt(gaps);
+                moves.append(Fall{from, to, type, gaps, duration});
+                longest = qMax(longest, duration);
+            }
+        }
+        for (int row = 0; row < gaps; ++row) {
+            if (!matches({row, col}, EMPTY))
+                return false;
+        }
+    }
+    if (moves.isEmpty())
+        return false;
+
+    clearInteraction();
+    falls_.swap(moves);
+    for (const Fall& fall : std::as_const(falls_)) {
+        fallCells_.insert(fall.from.row * COL + fall.from.col);
+        fallCells_.insert(fall.to.row * COL + fall.to.col);
+    }
+    startBatch(qCeil(longest) + Theme::landingMs);
+    return true;
+}
+
+void BoardWidget::clearFalls()
+{
+    falls_.clear();
+    fallCells_.clear();
+}
+
+void BoardWidget::drawFalls(QPainter& p, const QRectF& grid) const
+{
+    const auto* batch = static_cast<QVariantAnimation*>(timeline_->animationAt(0));
+    const double elapsed = batch->currentValue().toDouble();
+    const double side = grid.width() / COL;
+    const double inset = side * Theme::gemInset;
+    for (const Fall& fall : falls_) {
+        const double t = qMin(1.0, elapsed / fall.durationMs);
+        QRectF cell = cellRect(grid, fall.from.row, fall.from.col);
+        cell.translate(0, side * fall.distance * t * t);
+        const QRectF art = cell.adjusted(inset, inset, -inset, -inset);
+        const double landing = (elapsed - fall.durationMs) / Theme::landingMs;
+        p.save();
+        if (landing > 0 && landing < 1) {
+            const double pulse = 4 * landing * (1 - landing);
+            const QPointF anchor(art.center().x(), art.bottom());
+            p.translate(anchor);
+            p.scale(1 + Theme::landingStretch * pulse, 1 - Theme::landingSquash * pulse);
+            p.translate(-anchor);
+        }
+        drawGem(p, art, fall.type);
+        p.restore();
+    }
 }
 
 bool BoardWidget::playFilling(const Board&, const Board&)
@@ -266,7 +356,7 @@ bool BoardWidget::playFilling(const Board&, const Board&)
 
 bool BoardWidget::animationBusy() const
 {
-    return swapBusy() || !disappearing_.isEmpty();
+    return swapBusy() || !disappearing_.isEmpty() || !falls_.isEmpty();
 }
 
 void BoardWidget::clearInteraction()
@@ -298,6 +388,7 @@ void BoardWidget::cancelAllAnimations()
     timeline_->stop();
     motion_.reset();
     disappearing_.clear();
+    clearFalls();
     fragments_.clear();
     clearInteraction();
 }
@@ -631,7 +722,7 @@ void BoardWidget::paintEvent(QPaintEvent*)
         for (int col = 0; col < COL; ++col) {
             const QRectF cell = cellRect(grid, row, col);
             const Position pos{row, col};
-            if (disappearing_.contains(row * COL + col))
+            if (disappearing_.contains(row * COL + col) || fallCells_.contains(row * COL + col))
                 continue;
             if (motion_ && (sameCell(pos, motion_->from) || sameCell(pos, motion_->to)))
                 continue;
@@ -647,6 +738,8 @@ void BoardWidget::paintEvent(QPaintEvent*)
     }
     if (motion_)
         drawSwap(p, grid);
+    if (!falls_.isEmpty())
+        drawFalls(p, grid);
     if (!disappearing_.isEmpty())
         drawElimination(p, grid);
 }

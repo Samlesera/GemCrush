@@ -73,16 +73,22 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 
 典型交接顺序是先按需要调用 `setInputEnabled(false)`，再调用 `playSwap(..., SwapMode::Forward)` 并检查返回值。收到完成信号且真实棋盘已准备好显示后，调用 `releaseSwapFrame()`。外部流程允许玩家操作时再调用 `setInputEnabled(true)`。完成槽可同步交接、取消或启动下一段动画。
 
-## M4.1 快照动画
+## 快照动画
 
 | 快照接口 | 对应完成信号 | 状态 |
 |---|---|---|
 | `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 已实现 |
-| `playFalling(const Board& before, const Board& after)` | `fallingAnimationFinished()` | M4.2 |
+| `playFalling(const Board& before, const Board& after)` | `fallingAnimationFinished()` | M4.2 已实现 |
 | `playFilling(const Board& before, const Board& after)` | `fillingAnimationFinished()` | M4.3 |
 
 `before` 和 `after` 是阶段前后的独立快照，只需在调用期间有效。请在真实棋盘完成消除后、下一次重绘前调用 `playElimination(before, after)`，并让真实棋盘保持消除后的布局直到交接。控件只复制变化位置和原宝石类型。
 
 仅接受全部变化均为普通宝石变成 EMPTY 的非空批次。主动画忙碌、无差异或含其他变化时整批返回 `false`，无需等待信号。其他变化会输出首个异常坐标及类型。返回 `true` 后，整批共用 340 ms 时间轴，依次蓄力、开裂、飞散和淡出，期间 `animationBusy()` 为真，`swapBusy()` 为假。正常结束时先清理并交还真实棋盘，再发一次完成信号，可在槽内同步启动下一段。调用 `cancelAllAnimations()` 或隐藏控件会取消播放并跳过完成通知。外部输入开关独立生效。
 
-M4.2 下落与 M4.3 补充接口尚未实现，均返回 `false`，不发完成信号。
+### M4.2 下落
+
+在真实棋盘完成下落后、下一次重绘前调用 `playFalling(before, after)`。传入下落前和下落后的独立快照，真实棋盘应保持在下落后、补充前的状态直到交接。控件按列内相对顺序核对目标及顶部空格，只保留移动轨迹。忙碌、无移动或快照不符时返回 `false`，无需等待信号。快照不符时输出首个差异的坐标、预期和实际类型。
+
+所有移动宝石同时开始下落，每颗的加速下落耗时为 `150 × √格数` 毫秒，随后各自播放 70 毫秒落地反馈。播放期间 `animationBusy()` 为真，`swapBusy()` 为假。最后一颗恢复原比例后，控件清理轨迹并发一次 `fallingAnimationFinished()`。可在完成槽内同步接续动画。取消和隐藏时清理轨迹并跳过完成通知，保留外部输入开关。
+
+M4.3 补充接口尚未实现，返回 `false`，不发完成信号。
