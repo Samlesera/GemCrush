@@ -20,6 +20,6 @@ target_link_libraries(GemCrushConsole PRIVATE GemCrushCore)
 
 if(GEMCRUSH_BUILD_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
-    qt_add_executable(GemCrushGui WIN32 gui/main.cpp)
+    qt_add_executable(GemCrushGui WIN32 gui/main.cpp gui/Theme.h gui/GemRenderer.h gui/GemRenderer.cpp)
     target_link_libraries(GemCrushGui PRIVATE GemCrushCore Qt6::Widgets)
 endif()
