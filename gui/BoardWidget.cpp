@@ -22,6 +22,14 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::ClickFocus);
     connect(timeline_, &QSequentialAnimationGroup::finished, this, [this] {
+        if (!disappearing_.isEmpty()) {
+            disappearing_.clear();
+            fragments_.clear();
+            restoreHover();
+            update();
+            emit eliminationAnimationFinished();
+            return;
+        }
         if (motion_->mode == SwapMode::Forward) {
             motion_->holding = true;
             update();
@@ -69,10 +77,179 @@ void BoardWidget::resetSwap()
     update();
 }
 
-bool BoardWidget::playElimination(const Board&, const Board&)
+bool BoardWidget::playElimination(const Board& before, const Board& after)
 {
-    // TODO(M4.1): Play elimination from the supplied snapshots.
-    return false;
+    if (animationBusy())
+        return false;
+
+    QHash<int, GemType> changes;
+    for (int row = 0; row < ROW; ++row) {
+        for (int col = 0; col < COL; ++col) {
+            const Position pos{row, col};
+            const GemType oldGem = before.getGem(pos);
+            const GemType newGem = after.getGem(pos);
+            if (oldGem == newGem)
+                continue;
+            if (oldGem < RED || oldGem > GREEN || newGem != EMPTY) {
+                qWarning("Unsupported elimination at (%d,%d): %d -> %d", row, col, oldGem, newGem);
+                return false;
+            }
+            changes.insert(row * COL + col, oldGem);
+        }
+    }
+    if (changes.isEmpty())
+        return false;
+
+    clearInteraction();
+    for (GemType type : std::as_const(changes)) {
+        if (!fragments_.contains(type))
+            fragments_.insert(type, splitGem(type));
+    }
+    disappearing_.swap(changes);
+    timeline_->clear();
+    auto* batch = new QVariantAnimation;
+    batch->setDuration(Theme::eliminationMs);
+    batch->setStartValue(0.0);
+    batch->setEndValue(1.0);
+    connect(batch, &QVariantAnimation::valueChanged, this, [this] { update(); });
+    timeline_->addAnimation(batch);
+    timeline_->start();
+    return true;
+}
+
+QList<BoardWidget::Fragment> BoardWidget::splitGem(GemType type)
+{
+    using namespace Theme;
+    constexpr int size = crystalPixels;
+    QImage source(size, size, QImage::Format_ARGB32_Premultiplied);
+    source.fill(Qt::transparent);
+    QPainter painter(&source);
+    drawGem(painter, source.rect(), type);
+    painter.end();
+
+    // Assign each source pixel to exactly one nearest seed. Cache the partition
+    // across colors, then crop each piece around its visible pixels.
+    static const auto regions = [] {
+        QVector<int> labels(size * size);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                double best = 2;
+                for (int i = 0; i < int(std::size(cuts)); ++i) {
+                    const double dx = (x + 0.5) / size - 0.5 - cuts[i].x;
+                    const double dy = (y + 0.5) / size - 0.5 - cuts[i].y;
+                    const double distance = dx * dx + dy * dy;
+                    if (distance < best) {
+                        best = distance;
+                        labels[y * size + x] = i;
+                    }
+                }
+            }
+        }
+        return labels;
+    }();
+
+    QList<Fragment> pieces;
+    for (int i = 0; i < int(std::size(cuts)); ++i) {
+        QImage layer(size, size, source.format());
+        layer.fill(Qt::transparent);
+        QRect bounds;
+        for (int y = 1; y < size - 1; ++y) {
+            const auto* src = reinterpret_cast<const QRgb*>(source.constScanLine(y));
+            auto* dst = reinterpret_cast<QRgb*>(layer.scanLine(y));
+            for (int x = 1; x < size - 1; ++x) {
+                const int k = y * size + x;
+                if (regions[k] != i || !qAlpha(src[x]))
+                    continue;
+                bounds |= QRect(x, y, 1, 1);
+                const bool lit = regions[k-1] != i || regions[k-size] != i;
+                const bool dark = regions[k+1] != i || regions[k+size] != i;
+                const auto edge = [&](int channel) {
+                    if (lit)
+                        return qRound(channel + (qAlpha(src[x]) - channel) * edgeLight);
+                    return dark ? qRound(channel * edgeShade) : channel;
+                };
+                dst[x] = qRgba(edge(qRed(src[x])), edge(qGreen(src[x])),
+                               edge(qBlue(src[x])), qAlpha(src[x]));
+            }
+        }
+        if (bounds.isEmpty())
+            continue;
+        const auto& cut = cuts[i];
+        const QPointF direction(cut.x, cut.y);
+        pieces.append(Fragment{layer.copy(bounds), QRectF(bounds).center() / size - QPointF(.5, .5),
+                               direction * (cut.travel / QLineF({}, direction).length()), cut.spin});
+    }
+    return pieces;
+}
+
+void BoardWidget::drawElimination(QPainter& p, const QRectF& grid) const
+{
+    using namespace Theme;
+    const double ms = double(timeline_->currentTime()) / timeline_->duration() * eliminationMs;
+    const auto phase = [ms](int start, int end) {
+        return qBound(0.0, (ms - start) / (end - start), 1.0);
+    };
+    const double charge = QEasingCurve(chargeCurve).valueForProgress(phase(0, chargeMs));
+    const double fracture = phase(chargeMs, fractureMs);
+    const double flight = phase(fractureMs, eliminationMs);
+    const double spread = QEasingCurve(scatterCurve).valueForProgress(flight);
+    const double fade = phase(fadeMs, eliminationMs);
+    const double remaining = 1 - fade * fade;
+    const double side = grid.width() / COL;
+    const double width = side * (1 - 2 * gemInset) * (1 + (peakScale - 1) * charge);
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    for (auto it = disappearing_.cbegin(); it != disappearing_.cend(); ++it) {
+        const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
+        const QPointF center = cell.center();
+        if (ms <= chargeMs) {
+            const double pad = (side - width) / 2;
+            drawGem(p, cell.adjusted(pad, pad, -pad, -pad), it.value());
+            continue;
+        }
+        const auto& pieces = fragments_.constFind(it.value()).value();
+        const double angle = (it.key() % 5 - 2) * spinVariation;
+        for (const Fragment& part : pieces) {
+            const QPointF drift = QTransform().rotate(angle).map(part.travel);
+            const QPointF offset = drift * (crackGap * fracture + spread)
+                                 + QPointF(0, gravity * flight * flight);
+            p.save();
+            p.translate(center + part.origin * width + offset * side);
+            p.rotate(part.spin * flight + angle * flight);
+            const double scale = width / crystalPixels * remaining;
+            p.scale(scale, scale);
+            p.setOpacity(remaining);
+            p.drawImage(-QPointF(part.image.width(), part.image.height()) / 2, part.image);
+            p.restore();
+        }
+    }
+
+    p.setPen(Qt::NoPen);
+    for (auto it = disappearing_.cbegin(); it != disappearing_.cend(); ++it) {
+        const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
+        const QPointF center = cell.center();
+        if (ms < fractureMs) {
+            QRadialGradient glint(center, side * glintRadius);
+            glint.setColorAt(0, shine);
+            glint.setColorAt(1, Qt::transparent);
+            p.setOpacity(glintOpacity * charge * (1 - fracture));
+            p.fillRect(cell, glint);
+        } else if (ms < sparkEndMs) {
+            const double t = phase(fractureMs, sparkEndMs);
+            p.save();
+            p.translate(center);
+            p.setOpacity(1 - t);
+            p.setBrush(shine);
+            const double r = side * sparkSize * (1 - t);
+            const double d = side * sparkReach * (1 - (1-t)*(1-t));
+            for (int i = 0; i < sparks; ++i) {
+                p.rotate(360.0 / sparks);
+                p.drawPolygon(QPolygonF{{d-r,0},{d,r/3},{d+r,0},{d,-r/3}});
+            }
+            p.restore();
+        }
+    }
+    p.restore();
 }
 
 bool BoardWidget::playFalling(const Board&, const Board&)
@@ -89,7 +266,7 @@ bool BoardWidget::playFilling(const Board&, const Board&)
 
 bool BoardWidget::animationBusy() const
 {
-    return motion_.has_value(); // Swap playback and its held frame share one state.
+    return swapBusy() || !disappearing_.isEmpty();
 }
 
 void BoardWidget::clearInteraction()
@@ -120,6 +297,8 @@ void BoardWidget::cancelAllAnimations()
 {
     timeline_->stop();
     motion_.reset();
+    disappearing_.clear();
+    fragments_.clear();
     clearInteraction();
 }
 
@@ -452,6 +631,8 @@ void BoardWidget::paintEvent(QPaintEvent*)
         for (int col = 0; col < COL; ++col) {
             const QRectF cell = cellRect(grid, row, col);
             const Position pos{row, col};
+            if (disappearing_.contains(row * COL + col))
+                continue;
             if (motion_ && (sameCell(pos, motion_->from) || sameCell(pos, motion_->to)))
                 continue;
             QRectF artwork = cell.adjusted(inset, inset, -inset, -inset);
@@ -466,4 +647,6 @@ void BoardWidget::paintEvent(QPaintEvent*)
     }
     if (motion_)
         drawSwap(p, grid);
+    if (!disappearing_.isEmpty())
+        drawElimination(p, grid);
 }

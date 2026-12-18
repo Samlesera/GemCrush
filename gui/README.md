@@ -73,10 +73,16 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 
 典型交接顺序是先按需要调用 `setInputEnabled(false)`，再调用 `playSwap(..., SwapMode::Forward)` 并检查返回值。收到完成信号且真实棋盘已准备好显示后，调用 `releaseSwapFrame()`。外部流程允许玩家操作时再调用 `setInputEnabled(true)`。完成槽可同步交接、取消或启动下一段动画。
 
-| 已声明、当前不可用的接口 | 对应完成信号 | 计划阶段 |
+## M4.1 快照动画
+
+| 快照接口 | 对应完成信号 | 状态 |
 |---|---|---|
-| `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 |
+| `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 已实现 |
 | `playFalling(const Board& before, const Board& after)` | `fallingAnimationFinished()` | M4.2 |
 | `playFilling(const Board& before, const Board& after)` | `fillingAnimationFinished()` | M4.3 |
 
-三个快照接口当前一律返回 `false`，既不改动状态或棋盘，也不发送信号。将来 `before` 和 `after` 分别表示阶段执行前后的独立快照，调用者只需保证两者在调用期间有效。若后续播放需要持续使用其中的数据，由控件持有副本或提取所需的视觉数据。
+`before` 和 `after` 是阶段前后的独立快照，只需在调用期间有效。请在真实棋盘完成消除后、下一次重绘前调用 `playElimination(before, after)`，并让真实棋盘保持消除后的布局直到交接。控件只复制变化位置和原宝石类型。
+
+仅接受全部变化均为普通宝石变成 EMPTY 的非空批次。主动画忙碌、无差异或含其他变化时整批返回 `false`，无需等待信号。其他变化会输出首个异常坐标及类型。返回 `true` 后，整批共用 340 ms 时间轴，依次蓄力、开裂、飞散和淡出，期间 `animationBusy()` 为真，`swapBusy()` 为假。正常结束时先清理并交还真实棋盘，再发一次完成信号，可在槽内同步启动下一段。调用 `cancelAllAnimations()` 或隐藏控件会取消播放并跳过完成通知。外部输入开关独立生效。
+
+M4.2 下落与 M4.3 补充接口尚未实现，均返回 `false`，不发完成信号。

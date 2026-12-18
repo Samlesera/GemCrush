@@ -40,6 +40,26 @@ inline constexpr auto hoverEasing = QEasingCurve::OutCubic;
 inline constexpr int swapForwardMs = 250, swapPauseMs = 100, swapReturnMs = 220;
 inline constexpr double swapArc = 0.06;
 inline constexpr auto swapEasing = QEasingCurve::InOutCubic;
+
+inline constexpr int chargeMs = 45, fractureMs = 80, fadeMs = 210, eliminationMs = 340;
+inline constexpr double peakScale = 1.10, glintRadius = 0.31, glintOpacity = 0.60;
+inline constexpr auto chargeCurve = QEasingCurve::OutCubic;
+inline constexpr auto scatterCurve = QEasingCurve::OutQuad;
+inline constexpr int crystalPixels = 192;
+inline constexpr double gravity = 0.19, crackGap = 0.035, spinVariation = 11;
+inline constexpr double edgeLight = 0.65, edgeShade = 0.55;
+inline constexpr int sparks = 5;
+inline constexpr double sparkSize = 0.038, sparkReach = 0.87;
+inline constexpr int sparkEndMs = 185;
+// Voronoi seeds relative to gem center, travel in cell units, spin in degrees.
+struct Cut { double x, y, travel, spin; };
+inline constexpr Cut cuts[] = {
+    {-0.12,-0.14,0.61,-112}, {0.11,-0.12,0.72,153}, {0.17,0.07,0.63,-139},
+    {-0.03,0.16,0.68,106}, {-0.17,0.04,0.65,178},
+    {-0.04,-0.34,0.88,244}, {0.23,-0.22,0.78,-207}, {0.36,0.01,0.86,285},
+    {0.20,0.25,0.83,-235}, {-0.04,0.36,0.81,198}, {-0.24,0.20,0.91,-284},
+    {-0.35,-0.06,0.79,226}, {-0.22,-0.23,0.89,-192}
+};
 inline const QColor selectionBorder{"#FFE29A"};
 inline constexpr double selectionWidth = 3.0, selectionInset = 0.045;
 inline constexpr double selectionRadius = 0.15;

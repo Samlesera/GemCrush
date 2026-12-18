@@ -2,6 +2,7 @@
 
 #include "GameType.h"
 #include <QWidget>
+#include <QImage>
 #include <QHash>
 #include <optional>
 
@@ -72,6 +73,16 @@ private:
         bool holding = false;
     };
     std::optional<Motion> motion_;
+    QHash<int, GemType> disappearing_; // Row-major cell index -> original gem.
+    struct Fragment {
+        QImage image;
+        QPointF origin;
+        QPointF travel;
+        double spin;
+    };
+    QHash<GemType, QList<Fragment>> fragments_;
+    static QList<Fragment> splitGem(GemType type);
+    void drawElimination(QPainter& painter, const QRectF& grid) const;
     QSequentialAnimationGroup* timeline_;
 
     const Board& board_;
