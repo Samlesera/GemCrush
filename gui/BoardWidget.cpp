@@ -34,12 +34,10 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
 
 bool BoardWidget::playSwap(Position from, Position to, GemType first, GemType second, SwapMode mode)
 {
-    if (swapBusy() || !board_.isAdjacent(from, to))
+    if (animationBusy() || !board_.isAdjacent(from, to))
         return false;
 
-    press_.reset();
-    selected_.reset();
-    clearHover();
+    clearInteraction();
     motion_ = Motion{from, to, first, second, mode, mode == SwapMode::Reverse ? 1.0 : 0.0};
     timeline_->clear();
     auto addLeg = [this](double start, double end, int duration) {
@@ -67,9 +65,62 @@ bool BoardWidget::playSwap(Position from, Position to, GemType first, GemType se
 void BoardWidget::resetSwap()
 {
     motion_.reset();
-    if (isVisible() && isActiveWindow() && underMouse())
-        setHover(positionAt(mapFromGlobal(QCursor::pos())));
+    restoreHover();
     update();
+}
+
+bool BoardWidget::playElimination(const Board&, const Board&)
+{
+    // TODO(M4.1): Play elimination from the supplied snapshots.
+    return false;
+}
+
+bool BoardWidget::playFalling(const Board&, const Board&)
+{
+    // TODO(M4.2): Play falling from the supplied snapshots.
+    return false;
+}
+
+bool BoardWidget::playFilling(const Board&, const Board&)
+{
+    // TODO(M4.3): Play filling from the supplied snapshots.
+    return false;
+}
+
+bool BoardWidget::animationBusy() const
+{
+    return motion_.has_value(); // Swap playback and its held frame share one state.
+}
+
+void BoardWidget::clearInteraction()
+{
+    press_.reset();
+    selected_.reset();
+    clearHover();
+}
+
+void BoardWidget::restoreHover()
+{
+    if (acceptsInput() && isVisible() && isActiveWindow() && underMouse())
+        setHover(positionAt(mapFromGlobal(QCursor::pos())));
+}
+
+void BoardWidget::setInputEnabled(bool enabled)
+{
+    if (inputEnabled_ == enabled)
+        return;
+    inputEnabled_ = enabled;
+    if (enabled)
+        restoreHover();
+    else
+        clearInteraction();
+}
+
+void BoardWidget::cancelAllAnimations()
+{
+    timeline_->stop();
+    motion_.reset();
+    clearInteraction();
 }
 
 void BoardWidget::cancelSwap()
@@ -234,21 +285,19 @@ void BoardWidget::clickCell(Position pos)
 
 bool BoardWidget::event(QEvent* e)
 {
-    if (e->type() == QEvent::Hide)
-        cancelSwap();
-    if (swapBusy() && (e->type() == QEvent::MouseButtonPress
+    if (!acceptsInput() && (e->type() == QEvent::MouseButtonPress
                        || e->type() == QEvent::MouseButtonDblClick
                        || e->type() == QEvent::MouseMove
                        || e->type() == QEvent::MouseButtonRelease))
         return true;
     switch (e->type()) {
+    case QEvent::Hide:
+        cancelAllAnimations();
+        break;
     case QEvent::WindowDeactivate:
     case QEvent::FocusOut:
-    case QEvent::Hide:
     case QEvent::UngrabMouse:
-        highlight(selected_, {});
-        press_.reset();
-        clearHover();
+        clearInteraction();
         break;
     case QEvent::Leave:
     case QEvent::Resize:

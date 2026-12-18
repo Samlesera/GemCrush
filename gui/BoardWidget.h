@@ -22,10 +22,20 @@ public:
     void releaseSwapFrame();
     bool swapBusy() const { return motion_.has_value(); }
 
+    bool playElimination(const Board& before, const Board& after);
+    bool playFalling(const Board& before, const Board& after);
+    bool playFilling(const Board& before, const Board& after);
+    bool animationBusy() const;
+    void cancelAllAnimations();
+    void setInputEnabled(bool enabled);
+
 signals:
     void swapRequested(Position from, Position to);
     // Forward holds its final frame until releaseSwapFrame() acknowledges the handoff.
     void swapAnimationFinished();
+    void eliminationAnimationFinished();
+    void fallingAnimationFinished();
+    void fillingAnimationFinished();
 
 protected:
     bool event(QEvent* event) override;
@@ -49,6 +59,9 @@ private:
     void clickCell(Position pos);
     void requestSwap(Position from, Position to);
     void resetSwap();
+    void restoreHover();
+    void clearInteraction();
+    bool acceptsInput() const { return inputEnabled_ && !animationBusy(); }
     void drawSwap(QPainter& painter, const QRectF& grid) const;
 
     struct Motion {
@@ -62,6 +75,7 @@ private:
     QSequentialAnimationGroup* timeline_;
 
     const Board& board_;
+    bool inputEnabled_ = true;
     Cell hovered_, selected_;
     QHash<int, QVariantAnimation*> transitions_;
     struct Press {

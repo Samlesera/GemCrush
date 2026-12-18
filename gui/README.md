@@ -54,3 +54,29 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 - `swapBusy()` 包含正向终帧等待期。`cancelSwap()` 可中断或释放等待，隐藏控件也会清理。中断不发送完成通知。单纯失焦时播放继续。
 
 完成通知只表示视觉播放结束。是否交换、回退和更新数据由外部后端流程决定。若需从正向终帧接续反向，可在同一 GUI 线程回调中先释放终帧，再立即用同一组参数启动 Reverse，中间不强制重绘。
+
+## M4.0 公共动画与输入接口
+
+`BoardWidget(const Board& board, QWidget* parent = nullptr)` 借用真实棋盘。调用方须让棋盘对象比控件活得更久，并在 GUI 线程调用以下接口。控件只读访问该棋盘。
+
+| 接口 | 约定 |
+|---|---|
+| `playSwap(from, to, first, second, mode)` | 两个位置须相邻，宝石类型按交换前原位置传入。返回 `true` 表示已开始播放，`false` 表示未启动。请求不排队。 |
+| `swapBusy()` | 交换、回退、往返停顿或 Forward 终帧保持期间为 `true`。今后仍只表示交换忙碌。 |
+| `animationBusy()` | 任一主要棋盘动画播放或保持画面时为 `true`。悬停单独运行时为 `false`。 |
+| `setInputEnabled(enabled)` | 默认启用。实际允许输入需同时满足外部启用与主要动画空闲。禁用会清除按下、拖动、选中和悬停，仍可由外部发起动画。 |
+| `releaseSwapFrame()` | 仅释放 Forward 的保持帧，随后绘制真实棋盘。 |
+| `cancelSwap()` | 停止当前交换或释放其保持帧。 |
+| `cancelAllAnimations()` | 清除主要动画、保持帧、悬停和鼠标交互状态，可重复调用。 |
+
+正常播放结束时发送一次 `swapAnimationFinished()`。Forward 在发信号前进入保持状态，Reverse 和 RoundTrip 在发信号前回到空闲。取消不发完成信号，且取消和正常完成均保留外部输入开关。
+
+典型交接顺序是先按需要调用 `setInputEnabled(false)`，再调用 `playSwap(..., SwapMode::Forward)` 并检查返回值。收到完成信号且真实棋盘已准备好显示后，调用 `releaseSwapFrame()`。外部流程允许玩家操作时再调用 `setInputEnabled(true)`。完成槽可同步交接、取消或启动下一段动画。
+
+| 已声明、当前不可用的接口 | 对应完成信号 | 计划阶段 |
+|---|---|---|
+| `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 |
+| `playFalling(const Board& before, const Board& after)` | `fallingAnimationFinished()` | M4.2 |
+| `playFilling(const Board& before, const Board& after)` | `fillingAnimationFinished()` | M4.3 |
+
+三个快照接口当前一律返回 `false`，既不改动状态或棋盘，也不发送信号。将来 `before` 和 `after` 分别表示阶段执行前后的独立快照，调用者只需保证两者在调用期间有效。若后续播放需要持续使用其中的数据，由控件持有副本或提取所需的视觉数据。
