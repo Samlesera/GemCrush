@@ -5,6 +5,7 @@
 #include "../core/DataStructure.h"
 #include "../core/Board.h"
 #include "../core/Match.h"
+#include "../core/Eliminate.h"
 
 //==================================================
 // 第二阶段：基础数据结构测试
@@ -586,7 +587,130 @@ void testMoves()
     printf("Random boards with a move: %d/100 (observation only)\n", playable);
 }
 
-// 3 和 9 共用一个手动测试入口。一行输入三个值，例如 0 1 S。
+//==================================================
+// 第五阶段：只做一轮消除、下落、补充。级联留到 Game 类。
+//==================================================
+
+// 菜单 10 和手动交换共用同一套分步展示。
+void showOneRound(Board &board, const SqList &list)
+{
+    Eliminate e;
+    int removed[COLOR_NUM + 1];
+    int n = e.clearGem(board, list, removed);
+    printf("\n1. Cleared %d  R=%d Y=%d B=%d G=%d\n",
+           n, removed[RED], removed[YELLOW], removed[BLUE], removed[GREEN]);
+    printBoard(board);
+
+    e.dropGem(board);
+    printf("2. After gravity\n");
+    printBoard(board);
+
+    e.fillGem(board);
+    printf("3. After refill\n");
+    printBoard(board);
+
+    Match match;
+    SqList next;
+    match.findMatch(board, next);
+    printf("New matches (not cleared yet): %d\n", next.getLength());
+}
+
+// 把第 5 行中间改成红色三连。消除后能看到上方三列下落。
+void demoEliminate()
+{
+    Board board;
+    makeDeadBoard(board);
+    for(int j = 2; j <= 4; j++) board.setGem(pos(5, j), RED);
+    printf("\n0. Before clearing\n");
+    printBoard(board);
+    Match match;
+    SqList list;
+    match.findMatch(board, list);
+    printLines(list);
+    showOneRound(board, list);
+}
+
+void testEliminate()
+{
+    Eliminate e;
+    Match match;
+    SqList list;
+    int removed[COLOR_NUM + 1];
+    Board board;
+
+    // 横三连和竖三连交叉，交点只算一次。还放一条独立的绿色竖线。
+    for(int i = 2; i <= 4; i++)
+    {
+        board.setGem(pos(3, i), BLUE);
+        board.setGem(pos(i, 3), BLUE);
+        board.setGem(pos(i, 7), GREEN);
+    }
+    board.setGem(pos(7, 7), YELLOW);
+    match.findMatch(board, list);
+    check(list.getLength() == 3, "Three lines before clearing");
+    int n = e.clearGem(board, list, removed);
+    check(n == 8, "Cross counts once: 3 + 3 - 1 + 3 = 8");
+    check(removed[BLUE] == 5 && removed[GREEN] == 3 &&
+          removed[RED] == 0 && removed[YELLOW] == 0, "Color totals");
+    Board expected;
+    expected.setGem(pos(7, 7), YELLOW);
+    check(sameBoard(board, expected), "Clear exactly the matched cells");
+    match.findMatch(board, list);
+    n = e.clearGem(board, list, removed);
+    check(n == 0 && sameBoard(board, expected), "No match leaves board alone");
+    check(removed[BLUE] == 0 && removed[GREEN] == 0, "Reset totals each round");
+
+    // 最坏情况。每个格子都同时属于横线和竖线。
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++) board.setGem(pos(i, j), RED);
+    match.findMatch(board, list);
+    n = e.clearGem(board, list, removed);
+    Board blank;
+    check(n == MAX_SIZE && removed[RED] == MAX_SIZE &&
+          sameBoard(board, blank), "All 64 cells cleared exactly once");
+    e.dropGem(board);
+    check(sameBoard(board, blank), "All columns empty");
+
+    // 空格分散，炸弹也必须跟着下落。最后一列已满，不能变化。
+    Board falling, target;
+    falling.setGem(pos(0, 0), RED);
+    falling.setGem(pos(2, 0), BOMB);
+    falling.setGem(pos(7, 0), GREEN);
+    target.setGem(pos(5, 0), RED);
+    target.setGem(pos(6, 0), BOMB);
+    target.setGem(pos(7, 0), GREEN);
+    for(int i = 0; i < ROW; i++)
+    {
+        GemType gem = (GemType)(RED + i % COLOR_NUM);
+        falling.setGem(pos(i, 7), gem);
+        target.setGem(pos(i, 7), gem);
+    }
+    e.dropGem(falling);
+    check(sameBoard(falling, target), "Keep order, bomb and full column");
+    e.dropGem(falling);
+    check(sameBoard(falling, target), "Second drop changes nothing");
+
+    // 检查随机补充的范围和保留项，无需猜测随机颜色。
+    e.fillGem(falling);
+    bool valid = true, kept = true;
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            Position p = pos(i, j);
+            GemType oldGem = target.getGem(p);
+            GemType newGem = falling.getGem(p);
+            if(oldGem == EMPTY)
+            {
+                if(newGem < RED || newGem > GREEN) valid = false;
+            }
+            else if(oldGem != newGem) kept = false;
+        }
+    check(valid, "All holes filled with ordinary colors");
+    check(kept, "Existing gems and bombs unchanged");
+}
+
+
+// 3 和 9 共用手动测试入口。一行输入三个值，例如 0 1 S。
 void testPlay(bool fixedBoard)
 {
     Board board;
@@ -649,7 +773,7 @@ void testPlay(bool fixedBoard)
             continue;
         }
 
-        // 只有判断通过，才修改原棋盘。第五阶段再处理消除与下落。
+        // 只有判断通过，才修改原棋盘。接着展示一轮消除与下落。
         if(!board.swapGem(a, b))
         {
             printf("Swap failed!\n");
@@ -659,6 +783,7 @@ void testPlay(bool fixedBoard)
         printBoard(board);
         match.findMatch(board, list);
         printLines(list);
+        showOneRound(board, list);
         return;
     }
 }
@@ -678,13 +803,15 @@ int main()
         printf("7. Dead board and bombs\n");
         printf("8. Run all Match tests (4-7)\n");
         printf("9. Manual swap (random board)\n");
+        printf("10. One round step by step\n");
+        printf("11. Run all Eliminate tests\n");
         printf("0. Exit\n");
         printf("Enter your choice: ");
 
         char input[80], extra;
         int choice;
         if(!fgets(input, sizeof(input), stdin)) return 0;
-        if(sscanf(input, "%1d %c", &choice, &extra) != 1)
+        if(sscanf(input, "%2d %c", &choice, &extra) != 1)
         {
             printf("Invalid choice!\n");
             continue;
@@ -713,6 +840,8 @@ int main()
                 testMoves();
                 break;
             case 9: testPlay(false); break;
+            case 10: demoEliminate(); break;
+            case 11: testEliminate(); break;
             case 0: printf("Goodbye!\n"); return 0;
             default: printf("Invalid choice!\n");
         }
@@ -720,4 +849,3 @@ int main()
             printf("\nResult: %d/%d PASS, %d FAIL\n", passed, total, total - passed);
     }
 }
-
