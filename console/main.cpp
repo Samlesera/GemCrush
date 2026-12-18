@@ -806,26 +806,55 @@ Level firstLevel()
     return first;
 }
 
+// 先检查仓库根目录下的 data，再检查从 console 运行时的上一级。
+// 找到文件但格式有误时要明确报警，避免误读另一个同名文件。
+bool loadCampaign(Game &game)
+{
+    const char *paths[] = {"data/levels.txt", "../data/levels.txt"};
+    for(int i = 0; i < 2; i++)
+    {
+        FILE *fp = fopen(paths[i], "r");
+        if(!fp) continue;
+        fclose(fp);
+        if(!game.loadLevels(paths[i]))
+        {
+            printf("Invalid level file: %s. Check 5 rows / 6 columns.\n", paths[i]);
+            return false;
+        }
+        printf("Loaded %s\n", paths[i]);
+        return true;
+    }
+    printf("Cannot open data/levels.txt or ../data/levels.txt.\n");
+    printf("Check the working directory and the .txt extension.\n");
+    return false;
+}
+
 void showGame(const Game &game)
 {
     printBoard(game.getBoard());
-    printf("Steps: %d  Score: %d  Chain: %d  Blue left: %d  Green left: %d\n",
-           game.getStep(), game.getScore(), game.getChain(),
+    printf("Level %d  Steps: %d  Score: %d  Chain: %d\n",
+           game.getLevelId(), game.getStep(), game.getScore(), game.getChain());
+    printf("Left: R=%d Y=%d B=%d G=%d\n",
+           game.getTarget(RED), game.getTarget(YELLOW),
            game.getTarget(BLUE), game.getTarget(GREEN));
     if(game.getStatus() == BOMB_ONLY) printf("Zero steps: click X with row col X.\n");
-    if(game.getStatus() == WIN) printf("You win!\n");
-    if(game.getStatus() == LOSE) printf("No moves left. You lose.\n");
+    if(game.isAllClear()) printf("All five levels cleared!\n");
+    else if(game.getStatus() == WIN) printf("Level cleared!\n");
+    else if(game.getStatus() == LOSE) printf("Out of steps. Try again.\n");
 }
 
-// 所有输入均在控制台解释。Game 只接收两个坐标。
+// 12 使用文件中的五关。N 下一关，R 重试当前关，Q 返回菜单。
 void playGame()
 {
     Game game(firstLevel());
+    if(!loadCampaign(game)) return;
     while(true)
     {
         showGame(game);
-        if(game.getStatus() == WIN || game.getStatus() == LOSE) return;
-        printf("Row col W/A/S/D or row col X for bomb, R restart, Q menu: ");
+        if(game.isAllClear()) printf("R replay level 5, Q menu: ");
+        else if(game.getStatus() == WIN) printf("N next, R retry, Q menu: ");
+        else if(game.getStatus() == LOSE) printf("R retry, Q menu: ");
+        else printf("Row col W/A/S/D or row col X, R restart, Q menu: ");
         char input[80], direction, extra;
         if(!fgets(input, sizeof(input), stdin)) return;
         if(input[0] == 'q' || input[0] == 'Q') return;
@@ -834,6 +863,12 @@ void playGame()
             game.restart();
             continue;
         }
+        if(input[0] == 'n' || input[0] == 'N')
+        {
+            if(!game.nextLevel()) printf("Cannot advance yet.\n");
+            continue;
+        }
+        if(game.getStatus() == WIN || game.getStatus() == LOSE) continue;
         Position a;
         if(sscanf(input, "%3d %3d %c %c", &a.row, &a.col, &direction, &extra) != 3)
         {
@@ -1408,6 +1443,157 @@ void testBombGame()
           "Restart cancels pending bomb");
 }
 
+// 第八阶段。只用于核对计划中的原始五关，改过关卡参数时同步更新这里。
+bool standardLevel(const Game &g, int id)
+{
+    const int config[MAX_LEVEL][5] = {
+        {20, 0, 0, 10, 10},
+        {18, 15, 15, 0, 0},
+        {18, 12, 0, 12, 12},
+        {16, 15, 15, 15, 15},
+        {15, 20, 20, 20, 20}
+    };
+    if(id < 1 || id > MAX_LEVEL || g.getLevelId() != id) return false;
+    if(g.getStep() != config[id-1][0] || g.getScore() != 0 ||
+       g.getChain() != 0 || g.getStatus() != PLAYING ||
+       g.getPhase() != WAIT_INPUT || g.isAllClear()) return false;
+    for(int k = RED; k <= GREEN; k++)
+        if(g.getTarget((GemType)k) != config[id-1][k]) return false;
+    Match m;
+    return isStable(g.getBoard()) && m.hasValidMove(g.getBoard());
+}
+
+void testLevelFile()
+{
+    srand(2026);
+    Game game(firstLevel());
+    check(!game.nextLevel() && !game.isAllClear(), "Single-level compatibility");
+    if(!loadCampaign(game))
+    {
+        check(false, "Open and parse five levels");
+        return;
+    }
+    check(standardLevel(game, 1), "Level 1: 20 steps, B=10 G=10");
+    check(!game.nextLevel() && standardLevel(game, 1), "No skipping levels");
+
+    Position a, b;
+    if(!findTestPair(game.getBoard(), true, a, b) || !game.moveGem(a,b))
+    {
+        check(false, "Start a legal action");
+        return;
+    }
+    check(!game.nextLevel() && game.getPhase() == SWAPPING, "No advancing during animation");
+    if(!finishAction(game))
+    {
+        check(false, "Action settles");
+        return;
+    }
+    Board before = game.getBoard();
+    int prevScore = game.getScore();
+    int prevSteps = game.getStep();
+    check(!game.loadLevels("missing__gemcrush__file.txt") &&
+          sameBoard(before, game.getBoard()) && game.getStep() == prevSteps &&
+          game.getScore() == prevScore && game.getLevelId() == 1,
+          "Missing file keeps the current game");
+    game.restart();
+    check(standardLevel(game, 1), "Retry restores level");
+    Level single = firstLevel();
+    single.id = 5;
+    single.maxSteps = 1;
+    single.target[BLUE] = 10000;
+    game.startGame(single);
+    check(game.getLevelId() == 5 && game.getStep() == 1 &&
+          !game.isAllClear() && !game.nextLevel(), "Custom single level still supported");
+    check(loadCampaign(game) && standardLevel(game, 1), "Reload starts at level 1");
+}
+
+// 测试专用。重复采用第一个合法操作，实际调用 moveGem、clickBomb、nextStep。
+// 不修改棋盘，不直接设置胜负，不会在普通游玩菜单中给出任何提示。
+bool takeTestAction(Game &g)
+{
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            Position p = pos(i, j);
+            if(g.getGem(p) == BOMB)
+                return g.clickBomb(p) && finishAction(g);
+        }
+    Position a, b;
+    return findTestPair(g.getBoard(), true, a, b) &&
+           g.moveGem(a, b) && finishAction(g);
+}
+
+void testCampaign()
+{
+    srand(2026);
+    Game game(firstLevel());
+    if(!loadCampaign(game))
+    {
+        check(false, "Open and parse five levels");
+        return;
+    }
+    for(int id = 1; id <= MAX_LEVEL; id++)
+    {
+        printf("\nLevel %d  Steps=%d R=%d Y=%d B=%d G=%d\n", game.getLevelId(),
+               game.getStep(), game.getTarget(RED), game.getTarget(YELLOW),
+               game.getTarget(BLUE), game.getTarget(GREEN));
+        check(standardLevel(game, id), "Correct level data and fresh board");
+
+        int attempts = 0;
+        while(game.getStatus() != WIN && attempts < 100)
+        {
+            attempts++;
+            int actions = 0;
+            while(game.getStatus() == PLAYING || game.getStatus() == BOMB_ONLY)
+            {
+                if(++actions > 300 || !takeTestAction(game))
+                {
+                    check(false, "Every action settles");
+                    return;
+                }
+            }
+            if(game.getStatus() == LOSE)
+            {
+                if(game.nextLevel())
+                {
+                    check(false, "Loss must not advance");
+                    return;
+                }
+                game.restart();
+                if(!standardLevel(game, id))
+                {
+                    check(false, "Loss retry resets same level");
+                    return;
+                }
+            }
+        }
+        if(game.getStatus() != WIN)
+        {
+            check(false, "Test move sequence did not win within 100 tries");
+            return;
+        }
+        printf("Cleared level %d in %d attempt(s). Score %d, steps left %d.\n",
+               id, attempts, game.getScore(), game.getStep());
+        bool done = true;
+        for(int k = RED; k <= GREEN; k++)
+            if(game.getTarget((GemType)k) != 0) done = false;
+        check(done && game.getPhase() == WAIT_INPUT &&
+              game.isAllClear() == (id == MAX_LEVEL), "Win and final-level flag");
+        if(id < MAX_LEVEL)
+        {
+            bool advanced = game.nextLevel();
+            check(advanced && game.getLevelId() == id + 1, "Advance exactly one level");
+            if(!advanced) return;
+        }
+    }
+    Board before = game.getBoard();
+    int score = game.getScore();
+    check(!game.nextLevel() && game.isAllClear() && game.getScore() == score &&
+          sameBoard(before, game.getBoard()), "No level 6, keep final result");
+    game.restart();
+    check(standardLevel(game, MAX_LEVEL), "Replay level 5");
+}
+
 int main()
 {
     srand((unsigned int)time(NULL));
@@ -1425,12 +1611,14 @@ int main()
         printf("9. Manual swap (random board)\n");
         printf("10. One round step by step\n");
         printf("11. Run all Eliminate tests\n");
-        printf("12. Play level 1 (Game)\n");
+        printf("12. Play campaign (levels 1-5)\n");
         printf("13. Run all Game tests\n");
         printf("14. Replay one cascade\n");
         printf("15. Three-bomb BFS demo\n");
         printf("16. Special clear and bomb tests\n");
         printf("17. Zero-step bomb tests\n");
+        printf("18. Level file and restart tests\n");
+        printf("19. Play through all five levels (test)\n");
         printf("0. Exit\n");
         printf("Enter your choice: ");
 
@@ -1474,6 +1662,8 @@ int main()
             case 15: demoBomb(); break;
             case 16: testSpecialClear(); break;
             case 17: testBombGame(); srand((unsigned int)time(NULL)); break;
+            case 18: testLevelFile(); srand((unsigned int)time(NULL)); break;
+            case 19: testCampaign(); srand((unsigned int)time(NULL)); break;
             case 0: printf("Goodbye!\n"); return 0;
             default: printf("Invalid choice!\n");
         }
@@ -1481,3 +1671,4 @@ int main()
             printf("\nResult: %d/%d PASS, %d FAIL\n", passed, total, total - passed);
     }
 }
+
