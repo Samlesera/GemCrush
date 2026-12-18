@@ -6,6 +6,7 @@
 #include "../core/Board.h"
 #include "../core/Match.h"
 #include "../core/Eliminate.h"
+#include "../core/Game.h"
 
 //==================================================
 // 第二阶段：基础数据结构测试
@@ -788,6 +789,290 @@ void testPlay(bool fixedBoard)
     }
 }
 
+//==================================================
+// 第六阶段。菜单 12 实际游玩，13 自动测试，14 复现连续消除。
+//==================================================
+
+Level firstLevel()
+{
+    Level first;
+    first.id = 1;
+    first.maxSteps = 20;
+    for(int i = 0; i <= COLOR_NUM; i++) first.target[i] = 0;
+    first.target[BLUE] = 10;
+    first.target[GREEN] = 10;
+    return first;
+}
+
+void showGame(const Game &game)
+{
+    printBoard(game.getBoard());
+    printf("Steps: %d  Score: %d  Chain: %d  Blue left: %d  Green left: %d\n",
+           game.getStep(), game.getScore(), game.getChain(),
+           game.getTarget(BLUE), game.getTarget(GREEN));
+    if(game.getStatus() == WIN) printf("You win!\n");
+    if(game.getStatus() == LOSE) printf("No moves left. You lose.\n");
+}
+
+// 所有输入均在控制台解释。Game 只接收两个坐标。
+void playGame()
+{
+    Game game(firstLevel());
+    while(true)
+    {
+        showGame(game);
+        if(game.getStatus() != PLAYING) return;
+        printf("Row col W/A/S/D (example: 0 1 S), R restart, Q menu: ");
+        char input[80], direction, extra;
+        if(!fgets(input, sizeof(input), stdin)) return;
+        if(input[0] == 'q' || input[0] == 'Q') return;
+        if(input[0] == 'r' || input[0] == 'R')
+        {
+            game.restart();
+            continue;
+        }
+        Position a;
+        if(sscanf(input, "%3d %3d %c %c", &a.row, &a.col, &direction, &extra) != 3)
+        {
+            printf("Invalid input.\n");
+            continue;
+        }
+        Position b = a;
+        switch(direction)
+        {
+            case 'W': case 'w': b.row--; break;
+            case 'A': case 'a': b.col--; break;
+            case 'S': case 's': b.row++; break;
+            case 'D': case 'd': b.col++; break;
+            default: printf("Invalid direction.\n"); continue;
+        }
+        if(!game.moveGem(a, b))
+        {
+            printf("Invalid move. No step used.\n");
+            continue;
+        }
+
+        // 只由控制台连续推进，不能在每轮级联时重新调用 moveGem。
+        int calls = 0;
+        while(game.getPhase() != WAIT_INPUT && calls < 1000)
+        {
+            game.nextStep();
+            calls++;
+        }
+        if(game.getPhase() != WAIT_INPUT)
+        {
+            printf("Stopped after 1000 calls. Check phase transitions.\n");
+            return;
+        }
+    }
+}
+
+// 以下工具仅供自动测试，不向玩家提供走法提示。
+bool findTestPair(const Board &board, bool wanted, Position &a, Position &b)
+{
+    Match m;
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            a = pos(i, j);
+            for(int k = 0; k < 2; k++)
+            {
+                b = pos(i + k, j + 1 - k);
+                if(board.isValidPosition(b) && board.getGem(a) != board.getGem(b)
+                   && m.canSwap(board, a, b) == wanted) return true;
+            }
+        }
+    return false;
+}
+
+bool isStable(const Board &board)
+{
+    Match m;
+    SqList lines;
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+            if(board.getGem(pos(i, j)) == EMPTY) return false;
+    return !m.findMatch(board, lines);
+}
+
+// 独立核对每一阶段、计分和颜色目标。用清空前后的棋盘差异计数。
+bool verifyTurn(Game &game, bool trace)
+{
+    Position a, b;
+    if(!findTestPair(game.getBoard(), true, a, b)) return false;
+    int beforeSteps = game.getStep();
+    int expectedScore = game.getScore();
+    int left[COLOR_NUM + 1] = {};
+    for(int k = RED; k <= GREEN; k++) left[k] = game.getTarget((GemType)k);
+    if(trace)
+    {
+        printf("\nBefore move (%d,%d) -> (%d,%d)\n", a.row, a.col, b.row, b.col);
+        showGame(game);
+    }
+
+    Board swapped = game.getBoard();
+    swapped.swapGem(a, b);
+    if(!game.moveGem(a, b) || game.getPhase() != SWAPPING || game.getChain() != 0)
+        return false;
+    if(game.moveGem(a, b)) return false;
+    int rounds = 0;
+    Match m;
+    SqList lines;
+    for(int calls = 0; calls < 1000; calls++)
+    {
+        GamePhase action = game.getPhase();
+        Board before = game.getBoard();
+        game.nextStep();
+        GamePhase next = game.getPhase();
+        if(game.getStep() != beforeSteps - 1) return false;
+
+        switch(action)
+        {
+            case SWAPPING:
+                if(next != MATCHING || !sameBoard(swapped, game.getBoard())) return false;
+                if(trace) printf("\nSwapped\n");
+                break;
+            case MATCHING:
+                if(next != (m.findMatch(before, lines) ? ELIMINATING : CHECKING))
+                    return false;
+                if(trace) printf("Matched lines: %d\n", lines.getLength());
+                break;
+            case ELIMINATING:
+            {
+                if(next != FALLING) return false;
+                int n = 0;
+                rounds++;
+                for(int i = 0; i < ROW; i++)
+                    for(int j = 0; j < COL; j++)
+                    {
+                        Position p = pos(i, j);
+                        GemType old = before.getGem(p);
+                        if(game.getGem(p) == EMPTY && old >= RED && old <= GREEN)
+                        {
+                            n++;
+                            if(left[old] > 0) left[old]--;
+                        }
+                    }
+                expectedScore += n * 10 * rounds;
+                if(n < 3) return false;
+                if(trace) printf("Round %d: %d gems x 10 x %d = %d points\n",
+                                 rounds, n, rounds, n * 10 * rounds);
+                break;
+            }
+            case FALLING:
+                if(next != FILLING) return false;
+                if(trace) printf("After gravity\n");
+                break;
+            case FILLING:
+                if(next != MATCHING) return false;
+                if(trace) printf("After refill\n");
+                break;
+            case CHECKING:
+                if(next != WAIT_INPUT || rounds < 1 || !isStable(game.getBoard()))
+                    return false;
+                if(trace) printf("Settled. Only one step used.\n");
+                break;
+            default: return false;
+        }
+        if(game.getScore() != expectedScore || game.getChain() != rounds) return false;
+        for(int k = RED; k <= GREEN; k++)
+            if(game.getTarget((GemType)k) != left[k]) return false;
+        if(trace && action != MATCHING) showGame(game);
+        if(next == WAIT_INPUT)
+        {
+            bool done = true;
+            for(int k = RED; k <= GREEN; k++) if(left[k] > 0) done = false;
+            if(done) return game.getStatus() == WIN;
+            if(beforeSteps == 1) return game.getStatus() == LOSE;
+            return game.getStatus() == PLAYING && m.hasValidMove(game.getBoard());
+        }
+        if(game.getStatus() != PLAYING) return false;
+    }
+    return false;
+}
+
+// 测试专用固定种子。在同一编译器下能重复展示相同的级联过程。
+// 不假设所有编译器的 rand() 序列相同，先查找，再回放。
+bool cascadeDemo(bool trace)
+{
+    for(unsigned int seed = 1; seed <= 200; seed++)
+    {
+        srand(seed);
+        Game trial(firstLevel());
+        if(!verifyTurn(trial, false)) return false;
+        if(trial.getChain() >= 2)
+        {
+            if(!trace) return true;
+            printf("Replay seed: %u\n", seed);
+            srand(seed);
+            Game replay(firstLevel());
+            return verifyTurn(replay, true) && replay.getChain() == trial.getChain()
+                   && replay.getScore() == trial.getScore()
+                   && sameBoard(replay.getBoard(), trial.getBoard());
+        }
+    }
+    return false;
+}
+
+void testGame()
+{
+    srand(2026);
+    Game game(firstLevel());
+    Match match;
+    check(game.getStatus() == PLAYING && game.getPhase() == WAIT_INPUT
+          && game.getScore() == 0 && game.getStep() == 20 && game.getChain() == 0
+          && game.getTarget(BLUE) == 10 && game.getTarget(GREEN) == 10, "Initial values");
+    check(isStable(game.getBoard()) && match.hasValidMove(game.getBoard()), "Playable board");
+    Board before = game.getBoard();
+    game.nextStep();
+    check(sameBoard(before, game.getBoard()) && game.getPhase() == WAIT_INPUT, "Idle is safe");
+    Position a, b;
+    check(!game.moveGem(pos(0,0), pos(-1,0)) && !game.moveGem(pos(0,0), pos(1,1)),
+          "Out-of-bounds and diagonal input");
+    check(findTestPair(before, false, a, b) && !game.moveGem(a, b) &&
+          game.getStep() == 20 && game.getScore() == 0 &&
+          game.getPhase() == WAIT_INPUT && sameBoard(before, game.getBoard()),
+          "Invalid move is free");
+    check(verifyTurn(game, false), "Phases, blocked input, score, goals and one step");
+    check(verifyTurn(game, false), "Next move resets chain and keeps score");
+    game.restart();
+    check(game.getScore() == 0 && game.getStep() == 20 && game.getChain() == 0 &&
+          game.getTarget(GREEN) == 10 && game.getTarget(BLUE) == 10 &&
+          isStable(game.getBoard()) && match.hasValidMove(game.getBoard()), "Restart");
+    check(cascadeDemo(false), "At least two rounds for one move");
+
+    // 先在同一个随机开局上试交换，取第一条匹配线的颜色作为单步目标。
+    Level last = firstLevel();
+    last.maxSteps = 1;
+    srand(77);
+    Game probe(last);
+    Board temp = probe.getBoard();
+    MatchLine line;
+    SqList lines;
+    if(!findTestPair(temp, true, a, b) || !temp.swapGem(a, b) ||
+       !match.findMatch(temp, lines) || !lines.get(0, line))
+    {
+        check(false, "Prepare last-step sample");
+        return;
+    }
+    for(int k = RED; k <= GREEN; k++) last.target[k] = 0;
+    last.target[line.color] = 1;
+    srand(77);
+    game.startGame(last);
+    check(verifyTurn(game, false) && game.getStep() == 0 && game.getStatus() == WIN,
+          "Last step wins after all rounds");
+    check(!game.moveGem(a, b) && game.getTarget(line.color) == 0, "Win locks input");
+    last.target[line.color] = 10000;
+    game.startGame(last);
+    check(verifyTurn(game, false) && game.getStep() == 0 && game.getStatus() == LOSE,
+          "Out of steps, goals unfinished");
+    check(!game.moveGem(a, b), "Loss locks input");
+    game.restart();
+    check(game.getStep() == 1 && game.getTarget(line.color) == 10000 &&
+          game.getStatus() == PLAYING && game.getScore() == 0, "Retry same level");
+}
+
+
 int main()
 {
     srand((unsigned int)time(NULL));
@@ -805,6 +1090,9 @@ int main()
         printf("9. Manual swap (random board)\n");
         printf("10. One round step by step\n");
         printf("11. Run all Eliminate tests\n");
+        printf("12. Play level 1 (Game)\n");
+        printf("13. Run all Game tests\n");
+        printf("14. Replay one cascade\n");
         printf("0. Exit\n");
         printf("Enter your choice: ");
 
@@ -842,6 +1130,9 @@ int main()
             case 9: testPlay(false); break;
             case 10: demoEliminate(); break;
             case 11: testEliminate(); break;
+            case 12: playGame(); break;
+            case 13: testGame(); srand((unsigned int)time(NULL)); break;
+            case 14: check(cascadeDemo(true), "Cascade replay"); srand((unsigned int)time(NULL)); break;
             case 0: printf("Goodbye!\n"); return 0;
             default: printf("Invalid choice!\n");
         }
@@ -849,3 +1140,4 @@ int main()
             printf("\nResult: %d/%d PASS, %d FAIL\n", passed, total, total - passed);
     }
 }
+

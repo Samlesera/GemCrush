@@ -14,6 +14,8 @@ add_library(GemCrushCore STATIC
     core/Match.h
     core/Eliminate.cpp
     core/Eliminate.h
+    core/Game.cpp
+    core/Game.h
     core/DataStructure.h
     core/GameType.h
 )
