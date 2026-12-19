@@ -92,25 +92,33 @@ bool Game::moveGem(Position a,Position b){
 	if(status!=PLAYING||phase!=WAIT_INPUT||steps<=0){
 		return false;
 	}
-	
-	//判断交换是否有效
-	if(!match.canSwap(board,a,b)){
+
+	//只把相邻的两个普通异色宝石视为一次交换尝试：
+	//越界、非相邻、空格、炸弹、同色都不扣步，也不改变阶段。
+	if(!board.isAdjacent(a,b)){
 		return false;
 	}
-	
-	//保存交换坐标
+
+	GemType first=board.getGem(a);
+	GemType second=board.getGem(b);
+	if(first==EMPTY||second==EMPTY||first==BOMB||second==BOMB||first==second){
+		return false;
+	}
+
+	//交换尝试先计步；无效交换也要扣一步，并进入检查阶段
 	from=a;
 	to=b;
-	
-	//重置联级次数
 	chain=0;
-	
-	//扣除一步
 	steps--;
-	
-	//进入交换阶段
+
+	if(!match.canSwap(board,a,b)){
+		phase=CHECKING;
+		return false;
+	}
+
+	//有效交换：进入交换阶段
 	phase=SWAPPING;
-	
+
 	return true; 
 } 
 
