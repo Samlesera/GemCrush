@@ -39,9 +39,33 @@ if(GEMCRUSH_BUILD_GUI OR GEMCRUSH_BUILD_GUI_EXAMPLE)
 endif()
 
 if(GEMCRUSH_BUILD_GUI)
-    qt_add_executable(GemCrushGui WIN32 gui/main.cpp ${gui_sources})
+    qt_add_executable(GemCrushGui WIN32
+        gui/main.cpp
+        controller/GameController.h controller/GameController.cpp
+        ${gui_sources})
     set_target_properties(GemCrushGui PROPERTIES AUTOMOC ON)
+    target_include_directories(GemCrushGui PRIVATE controller gui)
     target_link_libraries(GemCrushGui PRIVATE GemCrushCore Qt6::Widgets)
+    add_custom_command(TARGET GemCrushGui POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:GemCrushGui>/data"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/levels.txt"
+            "$<TARGET_FILE_DIR:GemCrushGui>/data/levels.txt"
+        VERBATIM)
+
+    add_executable(GemCrushGuiSmoke
+        controller/controller_smoke.cpp
+        controller/GameController.h controller/GameController.cpp
+        ${gui_sources})
+    set_target_properties(GemCrushGuiSmoke PROPERTIES AUTOMOC ON)
+    target_include_directories(GemCrushGuiSmoke PRIVATE controller gui)
+    target_link_libraries(GemCrushGuiSmoke PRIVATE GemCrushCore Qt6::Widgets)
+    add_custom_command(TARGET GemCrushGuiSmoke POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:GemCrushGuiSmoke>/data"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/levels.txt"
+            "$<TARGET_FILE_DIR:GemCrushGuiSmoke>/data/levels.txt"
+        VERBATIM)
 endif()
 
 if(GEMCRUSH_BUILD_GUI_EXAMPLE)
