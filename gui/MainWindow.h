@@ -20,11 +20,15 @@ public:
     BoardWidget* boardWidget() const { return board_; }
     // The caller captures initial targets at level start, before any moves.
     void refreshInfo(const Game& game, const Targets& initial);
-    enum class Result { None, Passed, AllClear, Failed };
+    enum class Result { None, Passed, AllClear, Failed, Menu, Help, Paused };
     void showResult(Result result);
 
 signals:
     void pauseRequested();
+    void startRequested();
+    void resumeRequested();
+    void restartRequested();
+    void menuRequested();
 
 protected:
     void resizeEvent(QResizeEvent*) override;

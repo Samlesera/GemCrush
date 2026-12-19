@@ -126,11 +126,11 @@ void divider(QPainter& p,double y)
     star(p,{panelWidth/2.,y},6,gold);
 }
 
-class PauseButton final : public QAbstractButton {
+class CrystalButton final : public QAbstractButton {
 public:
-    explicit PauseButton(QWidget* parent):QAbstractButton(parent) {
+    explicit CrystalButton(QWidget* parent):QAbstractButton(parent) {
         setCursor(Qt::PointingHandCursor);
-        setAccessibleName(QStringLiteral("暂停"));
+        setText("暂停");
         setAttribute(Qt::WA_Hover);
     }
     void paintEvent(QPaintEvent*) override {
@@ -149,6 +149,10 @@ public:
         p.drawRoundedRect(box.adjusted(4,4,-4,-4),12,12);
         p.setPen(Qt::NoPen);
         p.setBrush(frost);
+        if (text()!="暂停") {
+            lettering(p,box.adjusted(12,4,-12,-4),text(),24,frost);
+            return;
+        }
         for (int x : {91,101})
             p.drawRoundedRect(QRectF(x,box.center().y()-10,6,20),2,2);
         lettering(p,QRectF(118,box.center().y()-18,64,36),"暂停",23,frost);
@@ -159,34 +163,132 @@ public:
 class ResultOverlay final : public QWidget
 {
 public:
-    using QWidget::QWidget;
-    MainWindow::Result result = MainWindow::Result::None;
+    using Result = MainWindow::Result;
+    Result result = Result::None;
+    int score = 0;
+    std::array<CrystalButton*,3> actions;
+
+    explicit ResultOverlay(MainWindow* host): QWidget(host)
+    {
+        for(int i=0;i<3;++i){
+            actions[i]=new CrystalButton(this);
+            connect(actions[i],&QAbstractButton::clicked,this,[this,host,i]{
+                switch(result){
+                case Result::Menu:
+                    if(i==0) emit host->startRequested();
+                    else if(i==1) host->showResult(Result::Help);
+                    else host->close();
+                    break;
+                case Result::Help: host->showResult(Result::Menu); break;
+                case Result::Paused:
+                    if(i==0) emit host->resumeRequested();
+                    else if(i==1) emit host->restartRequested();
+                    else emit host->menuRequested();
+                    break;
+                case Result::Failed:
+                case Result::AllClear:
+                    if(i) emit host->menuRequested();
+                    else if(result==Result::Failed) emit host->restartRequested();
+                    else emit host->startRequested();
+                    break;
+                default: break;
+                }
+            });
+        }
+    }
+
+    void configure(Result page)
+    {
+        result=page;
+        QStringList labels;
+        switch(page){
+        case Result::Menu: labels={"开始游戏","游戏说明","退出游戏"}; break;
+        case Result::Help: labels={"返回"}; break;
+        case Result::Paused: labels={"继续游戏","重新开始","返回主菜单"}; break;
+        case Result::Failed: labels={"重新挑战","返回主菜单"}; break;
+        case Result::AllClear: labels={"重新游玩","返回主菜单"}; break;
+        default: break;
+        }
+        for(int i=0;i<3;++i){
+            actions[i]->setText(labels.value(i));
+            actions[i]->setVisible(i<labels.size());
+        }
+        placeButtons();
+        setVisible(page!=Result::None);
+        update();
+    }
+
+    double scaleFactor() const {
+        return qMin(width()/double(design.width()),height()/double(design.height()));
+    }
+    void placeButtons(){
+        const double s=scaleFactor();
+        const int top=result==Result::Help?244:result==Result::Paused?-66:
+                      result==Result::Menu?0:8;
+        for(int i=0;i<3;++i)
+            actions[i]->setGeometry(QRectF((width()-panelWidth*s)/2,height()/2.+(top+i*82)*s,
+                                           panelWidth*s,buttonHeight*s).toRect());
+    }
+    void resizeEvent(QResizeEvent*) override { placeButtons(); }
 
     void paintEvent(QPaintEvent*) override
     {
-        using Result = MainWindow::Result;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const double unit = width() / double(design.height());
-        p.scale(unit, unit);
-        const double cell = design.height() / (COL + 2*(Theme::margin+Theme::frame+Theme::lip));
-        const double pad = cell * (Theme::margin + Theme::frame + Theme::lip);
-        const double extent = design.height() - 2*pad;
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(4, 10, 34, 184));
-        p.drawRoundedRect(QRectF(pad,pad,extent,extent),cell*Theme::corner,cell*Theme::corner);
-        const bool failed = result == Result::Failed;
-        const QString title = failed ? "挑战失败" : result == Result::AllClear ? "全部通关！" : "关卡通过！";
-        p.translate(rect().center() / unit);
-        lettering(p, {-275,failed ? -80. : -48.,550,96},title,72,gold,honey);
-        if (failed)
-            lettering(p, {-240,32,480,54},"按 R 重新挑战",30,frost);
+        if(result!=Result::Menu && result!=Result::Help)
+            p.fillRect(rect(),QColor(4,10,34,184));
+        p.translate(width()*.5,height()*.5);
+        p.scale(scaleFactor(),scaleFactor());
+        if(result==Result::Passed){
+            lettering(p,{-275,-48,550,96},"关卡通过！",72,gold,honey);
+            return;
+        }
+        if(result==Result::Menu){
+            lettering(p,{-410,-259,820,132},"GemCrush",134,frost,blue,true);
+            for(int i=0;i<4;++i)
+                drawGem(p,{-162.+i*86,-112,66,66},GemType(RED+i));
+            for(int sign:{-1,1}) star(p,{sign*213.,-79},9,gold);
+            return;
+        }
+        const bool help=result==Result::Help;
+        const QRectF box=help?QRectF(-370,-338,740,676):QRectF(-229,-213,458,426);
+        p.setPen(QPen(vertical(box,ice,rim),2));
+        p.setBrush(vertical(box,panelTop,panelBottom));
+        p.drawRoundedRect(box,26,26);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(rim,1));
+        p.drawRoundedRect(box.adjusted(7,7,-7,-7),21,21);
+        if(help){
+            lettering(p,{-200,-304,400,54},"游戏说明",42,gold,honey);
+            const QStringList tips={
+                "依次点击相邻宝石，或朝相邻宝石拖动来交换。",
+                "横向或纵向连成三颗同色宝石即可消除。",
+                "四连及以上会清除整行或整列。",
+                "特殊形状的匹配可生成炸弹。",
+                "点击炸弹清除周围宝石，还可引发连锁爆炸。",
+                "步数用尽后，仍可点击棋盘上剩余的炸弹。",
+                "完成本关所有指定颜色的收集目标即可通关。"};
+            const GemType icons[]={BLUE,RED,YELLOW,GREEN,BOMB,BOMB,BLUE};
+            QFont font("Microsoft YaHei UI");
+            font.setPixelSize(22);
+            p.setFont(font);
+            p.setPen(frost);
+            for(int i=0;i<tips.size();++i){
+                int y=-222+i*65;
+                drawGem(p,QRectF(-315,y,46,46),icons[i]);
+                p.drawText(QRect(-248,y,585,46),Qt::AlignLeft|Qt::AlignVCenter,tips[i]);
+            }
+            return;
+        }
+        const bool paused=result==Result::Paused;
+        lettering(p,{-204,-166,408,64},paused?"游戏暂停":result==Result::Failed?"挑战失败":"全部通关！",50,gold,honey);
+        if(!paused) lettering(p,{-200,-83,400,51},QString("本关得分  %1").arg(score),29,frost);
     }
 };
 
 MainWindow::MainWindow(const Board& board,QWidget* parent)
-    : QWidget(parent), board_(new BoardWidget(board,this)), pause_(new PauseButton(this)),
-      result_(new ResultOverlay(board_))
+    : QWidget(parent), board_(new BoardWidget(board,this)), pause_(new CrystalButton(this)),
+      result_(new ResultOverlay(this))
 {
     setWindowTitle("GemCrush");
     setMinimumSize(minimum);
@@ -198,18 +300,22 @@ MainWindow::MainWindow(const Board& board,QWidget* parent)
 
 void MainWindow::showResult(Result result)
 {
-    if (result_->result == result) return;
-    result_->result = result;
-    result_->setVisible(result != Result::None);
-    result_->update();
+    if(result_->result==result) return;
+    const bool menu=result==Result::Menu || result==Result::Help;
+    board_->setVisible(!menu);
+    pause_->setVisible(!menu);
+    pause_->setEnabled(result==Result::None || result==Result::Passed);
+    result_->setGeometry(result==Result::Passed?board_->geometry():rect());
+    result_->configure(result);
+    update();
 }
-
 void MainWindow::refreshInfo(const Game& game,const Targets& initial)
 {
     initial_=initial;
     level_=game.getLevelId();
     moves_=game.getStep();
     score_=game.getScore();
+    result_->score=score_;
     for (int i=RED;i<=GREEN;++i)
         remaining_[i]=game.getTarget(GemType(i));
     update(panel_.toAlignedRect());
@@ -222,7 +328,7 @@ void MainWindow::resizeEvent(QResizeEvent*)
     const double y=(height()-scale*design.height())/2;
     const int side=qRound(design.height()*scale);
     board_->setGeometry(qRound(x),qRound(y),side,side);
-    result_->setGeometry(board_->rect());
+    result_->setGeometry(result_->result==Result::Passed?board_->geometry():rect());
     panel_={x+(design.width()-panelLeft-panelWidth)*scale,y,panelWidth*scale,design.height()*scale};
     pause_->setGeometry(QRectF(panel_.left(),y+buttonTop*scale,panel_.width(),buttonHeight*scale).toRect());
 }
@@ -241,6 +347,7 @@ void MainWindow::paintEvent(QPaintEvent* event)
         backdrop(skyPainter,rect());
     }
     p.drawPixmap(0,0,sky_);
+    if(result_->result==Result::Menu || result_->result==Result::Help) return;
     if (!event->rect().intersects(panel_.toAlignedRect())) return;
     p.translate(panel_.topLeft());
     const double scale=panel_.width()/panelWidth;
