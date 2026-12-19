@@ -6,3 +6,6 @@
 class QPainter;
 
 void drawBombCreation(QPainter& painter, const QRectF& cell, GemType original, double ms);
+
+double beamArrival(const MatchLine& line, Position cell);
+void drawBeam(QPainter& painter, const QRectF& grid, const MatchLine& line, double ms);

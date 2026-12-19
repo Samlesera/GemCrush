@@ -46,6 +46,9 @@ inline constexpr int fallUnitMs = 150, landingMs = 70;
 inline constexpr double landingSquash = 0.05, landingStretch = 0.03;
 
 inline constexpr int chargeMs = 45, fractureMs = 80, fadeMs = 210, eliminationMs = 340;
+inline constexpr int beamTravelMs = 145, beamFadeMs = 85;
+inline constexpr double beamHalo = .19, beamCore = .044;
+inline const QColor beamGold{255, 216, 119, 195};
 inline constexpr int activateMs = 80, coreStartMs = 200, gatherMs = 260, revealMs = 280;
 inline constexpr int corePeakMs = 320, overshootMs = 420, recoilMs = 465, creationMs = 500;
 inline constexpr double tightenScale = .92, seedScale = .42, bombPeak = 1.08, recoilScale = .97;

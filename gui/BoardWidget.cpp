@@ -1,6 +1,7 @@
 #include "BoardWidget.h"
 #include "Board.h"
 #include "GemRenderer.h"
+#include "Match.h"
 #include "EliminationRenderer.h"
 #include "Theme.h"
 
@@ -122,8 +123,63 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
     }
     disappearing_.swap(changes);
     formingBombs_.swap(creations);
-    startBatch(formingBombs_.isEmpty() ? Theme::eliminationMs : Theme::creationMs);
+    prepareBeams(before);
+    double last = 0;
+    for (double delay : std::as_const(shatterDelays_))
+        last = qMax(last, delay);
+    const int end = Theme::eliminationMs + qCeil(last);
+    startBatch(formingBombs_.isEmpty() ? end : qMax(end, Theme::creationMs));
     return true;
+}
+
+void BoardWidget::prepareBeams(const Board& before)
+{
+    Match match;
+    SqList lines;
+    if (!match.findMatch(before, lines))
+        return;
+
+    // Only annotate a fully explained snapshot. Never add cells to the removal set.
+    QList<MatchLine> beams;
+    QSet<int> covered, intersections;
+    QHash<int, double> delays;
+    for (int i = 0; i < lines.getLength(); ++i) {
+        MatchLine line;
+        if (!lines.get(i, line))
+            return;
+        for (int j = 0; j < i; ++j) {
+            MatchLine other;
+            Position cross;
+            if (lines.get(j, other) && match.checkSpecial(line, other, cross))
+                intersections.insert(cross.row * COL + cross.col);
+        }
+        const bool full = line.length >= 4;
+        if (full)
+            beams.append(line);
+        const int first = full ? 0 : (line.horizontal ? line.start.col : line.start.row);
+        const int limit = full ? (line.horizontal ? COL : ROW) : first + line.length;
+        for (int k = first; k < limit; ++k) {
+            const Position pos = line.horizontal ? Position{line.start.row, k} : Position{k, line.start.col};
+            const int index = pos.row * COL + pos.col;
+            if (before.getGem(pos) == EMPTY)
+                continue;
+            if (!disappearing_.contains(index) && !formingBombs_.contains(index))
+                return;
+            covered.insert(index);
+            if (full && disappearing_.contains(index)) {
+                const double arrival = beamArrival(line, pos);
+                delays.insert(index, qMin(arrival, delays.value(index, arrival)));
+            }
+        }
+    }
+    if (beams.isEmpty() || covered.size() != disappearing_.size() + formingBombs_.size()
+        || intersections.size() != formingBombs_.size())
+        return;
+    for (int index : intersections)
+        if (!formingBombs_.contains(index))
+            return;
+    beams_.swap(beams);
+    shatterDelays_.swap(delays);
 }
 
 void BoardWidget::startBatch(int durationMs)
@@ -205,28 +261,29 @@ QList<BoardWidget::Fragment> BoardWidget::splitGem(GemType type)
 
 void BoardWidget::clearElimination()
 {
+    beams_.clear();
+    shatterDelays_.clear();
     disappearing_.clear();
     formingBombs_.clear();
     fragments_.clear();
 }
 
-void BoardWidget::drawShattering(QPainter& p, const QRectF& grid, double ms) const
+void BoardWidget::drawShattering(QPainter& p, const QRectF& grid, double elapsed) const
 {
     using namespace Theme;
-    const auto phase = [ms](int start, int end) {
+    const auto phase = [](double ms, int start, int end) {
         return qBound(0.0, (ms - start) / (end - start), 1.0);
     };
-    const double charge = QEasingCurve(chargeCurve).valueForProgress(phase(0, chargeMs));
-    const double fracture = phase(chargeMs, fractureMs);
-    const double flight = phase(fractureMs, eliminationMs);
-    const double spread = QEasingCurve(scatterCurve).valueForProgress(flight);
-    const double fade = phase(fadeMs, eliminationMs);
-    const double remaining = 1 - fade * fade;
+    const QEasingCurve charging(chargeCurve), scattering(scatterCurve);
     const double side = grid.width() / COL;
-    const double width = side * (1 - 2 * gemInset) * (1 + (peakScale - 1) * charge);
     p.save();
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     for (auto it = disappearing_.cbegin(); it != disappearing_.cend(); ++it) {
+        const double ms = elapsed - shatterDelays_.value(it.key());
+        if (ms >= eliminationMs)
+            continue;
+        const double charge = charging.valueForProgress(phase(ms, 0, chargeMs));
+        const double width = side * (1 - 2 * gemInset) * (1 + (peakScale - 1) * charge);
         const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
         const QPointF center = cell.center();
         if (ms <= chargeMs) {
@@ -234,6 +291,11 @@ void BoardWidget::drawShattering(QPainter& p, const QRectF& grid, double ms) con
             drawGem(p, cell.adjusted(pad, pad, -pad, -pad), it.value());
             continue;
         }
+        const double fracture = phase(ms, chargeMs, fractureMs);
+        const double flight = phase(ms, fractureMs, eliminationMs);
+        const double spread = scattering.valueForProgress(flight);
+        const double fade = phase(ms, fadeMs, eliminationMs);
+        const double remaining = 1 - fade * fade;
         const auto& pieces = fragments_.constFind(it.value()).value();
         const double angle = (it.key() % 5 - 2) * spinVariation;
         for (const Fragment& part : pieces) {
@@ -253,16 +315,21 @@ void BoardWidget::drawShattering(QPainter& p, const QRectF& grid, double ms) con
 
     p.setPen(Qt::NoPen);
     for (auto it = disappearing_.cbegin(); it != disappearing_.cend(); ++it) {
+        const double ms = elapsed - shatterDelays_.value(it.key());
+        if (ms <= 0 || ms >= sparkEndMs)
+            continue;
         const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
         const QPointF center = cell.center();
         if (ms < fractureMs) {
+            const double charge = charging.valueForProgress(phase(ms, 0, chargeMs));
+            const double fracture = phase(ms, chargeMs, fractureMs);
             QRadialGradient glint(center, side * glintRadius);
             glint.setColorAt(0, shine);
             glint.setColorAt(1, Qt::transparent);
             p.setOpacity(glintOpacity * charge * (1 - fracture));
             p.fillRect(cell, glint);
         } else if (ms < sparkEndMs) {
-            const double t = phase(fractureMs, sparkEndMs);
+            const double t = phase(ms, fractureMs, sparkEndMs);
             p.save();
             p.translate(center);
             p.setOpacity(1 - t);
@@ -890,8 +957,10 @@ void BoardWidget::paintEvent(QPaintEvent*)
         // Batch values are logical milliseconds, even in a slowed preview.
         const auto* batch = static_cast<QVariantAnimation*>(timeline_->animationAt(0));
         const double ms = batch->currentValue().toDouble();
-        if (!disappearing_.isEmpty() && ms < Theme::eliminationMs)
+        if (!disappearing_.isEmpty())
             drawShattering(p, grid, ms);
+        for (const MatchLine& beam : beams_)
+            drawBeam(p, grid, beam, ms);
         for (auto it = formingBombs_.cbegin(); it != formingBombs_.cend(); ++it) {
             const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
             drawBombCreation(p, cell, it.value(), ms);

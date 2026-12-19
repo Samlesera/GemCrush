@@ -4,6 +4,55 @@
 #include <QPainter>
 
 namespace {
+// Along-axis coordinates in cells. Both fronts travel at the same speed.
+double beamOrigin(const MatchLine& line)
+{
+    return (line.horizontal ? line.start.col : line.start.row) + line.length * .5;
+}
+
+double beamReach(const MatchLine& line)
+{
+    const double origin = beamOrigin(line);
+    return qMax(origin, (line.horizontal ? COL : ROW) - origin);
+}
+}
+
+double beamArrival(const MatchLine& line, Position cell)
+{
+    const double center = (line.horizontal ? cell.col : cell.row) + .5;
+    return Theme::beamTravelMs * qAbs(center - beamOrigin(line)) / beamReach(line);
+}
+
+void drawBeam(QPainter& p, const QRectF& grid, const MatchLine& line, double ms)
+{
+    using namespace Theme;
+    if (ms <= 0 || ms >= beamTravelMs + beamFadeMs)
+        return;
+    const double side = grid.width() / COL;
+    const double origin = beamOrigin(line);
+    const double axis = (line.horizontal ? line.start.row : line.start.col) + .5;
+    const double reach = beamReach(line) * qMin(1., ms / beamTravelMs);
+    const double left = qMax(0., origin - reach);
+    const double right = qMin(double(line.horizontal ? COL : ROW), origin + reach);
+    p.save();
+    p.translate(grid.topLeft());
+    p.scale(side, side);
+    if (!line.horizontal)
+        p.rotate(90);
+    p.translate(0, line.horizontal ? axis : -axis);
+    p.setOpacity(1 - qMax(0., (ms - beamTravelMs) / beamFadeMs));
+    QLinearGradient halo(0, -beamHalo, 0, beamHalo);
+    halo.setColorAt(0, Qt::transparent);
+    halo.setColorAt(.4, beamGold);
+    halo.setColorAt(.5, warmWhite);
+    halo.setColorAt(.6, beamGold);
+    halo.setColorAt(1, Qt::transparent);
+    p.fillRect(QRectF(left, -beamHalo, right-left, 2*beamHalo), halo);
+    p.fillRect(QRectF(left, -beamCore/2, right-left, beamCore), Qt::white);
+    p.restore();
+}
+
+namespace {
 using namespace Theme;
 
 double smooth(double t)
