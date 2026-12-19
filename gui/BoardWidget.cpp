@@ -23,6 +23,10 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
     : QWidget(parent), timeline_(new QSequentialAnimationGroup(this)), board_(board)
 {
     setMouseTracking(true);
+    auto colors = palette();
+    colors.setColor(QPalette::Window, Theme::background);
+    setPalette(colors);
+    setAutoFillBackground(true);
     setFocusPolicy(Qt::ClickFocus);
     connect(timeline_, &QSequentialAnimationGroup::finished, this, [this] {
         if (!falls_.isEmpty()) {
@@ -870,7 +874,6 @@ void BoardWidget::mouseReleaseEvent(QMouseEvent* e)
 void BoardWidget::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    p.fillRect(rect(), Theme::background);
     const QRectF grid = boardRect();
     if (grid.isEmpty())
         return;
@@ -891,13 +894,45 @@ void BoardWidget::paintEvent(QPaintEvent*)
     }
 
     QLinearGradient gradient(frame.topLeft(), frame.bottomLeft());
-    gradient.setColorAt(0, Theme::frameTop);
-    gradient.setColorAt(1, Theme::frameBottom);
+    using namespace Theme::Window;
+    gradient.setColorAt(0, bevel);
+    gradient.setColorAt(.05, steel);
+    gradient.setColorAt(.45, metal);
+    gradient.setColorAt(.91, steel);
+    gradient.setColorAt(1, metal);
+    p.setPen(QPen(ice, side * .019));
     p.setBrush(gradient);
     p.drawRoundedRect(frame, outerRadius, outerRadius);
+    p.setBrush(Qt::NoBrush);
+    const double seam = side * .055;
+    p.setPen(QPen(metal, side * .026));
+    p.drawRoundedRect(frame.adjusted(seam,seam,-seam,-seam), outerRadius-seam, outerRadius-seam);
+    p.setPen(QPen(bevel, side * .012));
     p.setBrush(Theme::boardBase);
     const double baseRadius = radius + side * Theme::lip;
     p.drawRoundedRect(base, baseRadius, baseRadius);
+    p.setPen(Qt::NoPen);
+    for (int x : {-1, 1}) {
+        for (int y : {-1, 1}) {
+            p.save();
+            p.translate(frame.center() + QPointF(x * frame.width()/2, y * frame.height()/2));
+            p.scale(-x * side, -y * side);
+            p.setPen(QPen(gold, .018));
+            p.drawPolyline(QPolygonF{{.04,.83},{.04,.31},{.31,.04},{.83,.04}});
+            p.translate(.077,.077);
+            p.rotate(45);
+            p.setBrush(metal);
+            p.drawPolygon(QPolygonF{{0,-.25},{.16,0},{0,.25},{-.16,0}});
+            p.setPen(Qt::NoPen);
+            p.setBrush(blue);
+            p.drawPolygon(QPolygonF{{0,-.19},{.113,0},{0,.19},{-.113,0}});
+            p.setBrush(frost);
+            p.drawPolygon(QPolygonF{{0,-.19},{0,.01},{-.113,0}});
+            p.setBrush(ice);
+            p.drawPolygon(QPolygonF{{0,.01},{0,.19},{.113,0}});
+            p.restore();
+        }
+    }
 
     QPainterPath mask;
     mask.addRoundedRect(grid, radius, radius);

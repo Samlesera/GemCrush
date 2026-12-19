@@ -22,6 +22,20 @@ inline const QColor steel{"#a1b1cc"}, graphite{"#374156"}, black{"#0b0c1c"};
 inline const QColor rope{"#714029"}, cord{"#ffca78"}, fire{"#ff7914"}, spark{"#fff47c"};
 
 inline constexpr QSize initialWindow{1000, 800}, minimumWindow{360, 360};
+namespace Window {
+inline constexpr QSize design{1080, 760}, minimum{720, 510};
+inline constexpr int rail = 320, panelWidth = 272, panelLeft = 36;
+inline constexpr int buttonTop = 652, buttonHeight = 68;
+inline constexpr int titleSize = 56, labelSize = 21, movesSize = 88, scoreSize = 42;
+inline const QColor sky{"#071934"}, middle{"#122553"}, violet{"#30215e"};
+inline const QColor ice{"#a2eaff"}, frost{"#e8faff"}, blue{"#529fea"}, rim{"#4975af"};
+inline const QColor gold{"#ffdc8b"}, honey{"#e99543"}, done{"#62f8b1"};
+inline const QColor panelTop{24,53,101,232}, panelBottom{10,19,53,240}, shade{2,7,34,120};
+inline const QColor button{"#316bd0"}, hover{"#4198ee"}, pressed{"#224a99"};
+inline const QColor metal{"#182c56"}, steel{"#477abc"}, bevel{"#83c8ef"};
+inline const QColor aurora{39,157,255,83}, nebula{153,87,255,69};
+inline constexpr int stars = 128;
+}
 inline const QColor background{"#EAF2FC"}, boardBase{"#1B2942"};
 inline const QColor frameTop{"#435E85"}, frameBottom{"#304465"};
 inline const QColor squares[]{"#202F49", "#253650"};
