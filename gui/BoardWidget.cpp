@@ -423,6 +423,21 @@ void BoardWidget::restoreHover()
         setHover(positionAt(mapFromGlobal(QCursor::pos())));
 }
 
+void BoardWidget::setInputMode(InputMode mode)
+{
+    if (inputMode_ == mode)
+        return;
+    inputMode_ = mode;
+    clearInteraction();
+    restoreHover();
+}
+
+bool BoardWidget::allowsGem(GemType type) const
+{
+    return type != EMPTY && (inputMode_ == InputMode::Normal
+        || (inputMode_ == InputMode::BombOnly && type == BOMB));
+}
+
 void BoardWidget::setInputEnabled(bool enabled)
 {
     if (inputEnabled_ == enabled)
@@ -525,8 +540,6 @@ double BoardWidget::hoverProgress(Position cell) const
 
 void BoardWidget::animateHover(Position cell, bool entering)
 {
-    if (!ordinary(cell))
-        return;
     const int key = cell.row * COL + cell.col;
     const double start = hoverProgress(cell);
     const double end = entering ? 1.0 : 0.0;
@@ -559,6 +572,8 @@ void BoardWidget::animateHover(Position cell, bool entering)
 
 void BoardWidget::setHover(Cell next)
 {
+    if (next && !allowsGem(board_.getGem(*next)))
+        next.reset();
     if (hovered_ && next && sameCell(*hovered_, *next))
         return;
     // Sample both transitions before changing the steady-state hover target.
@@ -651,6 +666,10 @@ bool BoardWidget::event(QEvent* e)
                        || e->type() == QEvent::MouseButtonRelease))
         return true;
     switch (e->type()) {
+    case QEvent::EnabledChange:
+        if (!isEnabled())
+            clearInteraction();
+        break;
     case QEvent::Hide:
         hidden_ = true;
         syncPause();
@@ -696,12 +715,12 @@ void BoardWidget::mousePressEvent(QMouseEvent* e)
         return;
     const Cell cell = positionAt(e->position());
     setHover(cell);
-    if (cell)
-        press_ = Press{*cell, e->position()};
-    else {
-        press_.reset();
+    press_.reset();
+    const GemType type = cell ? board_.getGem(*cell) : EMPTY;
+    if (allowsGem(type))
+        press_ = Press{*cell, e->position(), type};
+    if (type == EMPTY || type == BOMB)
         highlight(selected_, {});
-    }
 }
 
 void BoardWidget::mouseMoveEvent(QMouseEvent* e)
@@ -728,7 +747,7 @@ void BoardWidget::mouseReleaseEvent(QMouseEvent* e)
     press_.reset();
     const Cell end = positionAt(e->position());
     setHover(end);
-    if (!end) {
+    if (!end || board_.getGem(start.cell) != start.type) {
         highlight(selected_, {});
         return;
     }
@@ -737,10 +756,16 @@ void BoardWidget::mouseReleaseEvent(QMouseEvent* e)
     const double dx = qAbs(delta.x()), dy = qAbs(delta.y());
     const double threshold = boardRect().width() / COL * Theme::dragThreshold;
     if (qMax(dx, dy) < threshold) {
-        if (!start.dragged && sameCell(start.cell, *end))
+        if (start.dragged || !sameCell(start.cell, *end))
+            return;
+        if (start.type == BOMB)
+            emit bombClicked(start.cell);
+        else
             clickCell(start.cell);
         return;
     }
+    if (start.type == BOMB)
+        return;
 
     Position to = start.cell;
     if (dx > dy)
@@ -838,12 +863,15 @@ void BoardWidget::paintEvent(QPaintEvent*)
                 continue;
             QRectF artwork = cell.adjusted(inset, inset, -inset, -inset);
             const double progress = hoverProgress(pos);
-            if (progress > 0 && ordinary(pos) && !(selected_ && sameCell(*selected_, pos))) {
-                const double growth = artwork.width() * (Theme::hoverScale - 1) * progress / 2;
+            const GemType type = board_.getGem(pos);
+            if (progress > 0 && allowsGem(type) && !(selected_ && sameCell(*selected_, pos))) {
+                const double scale = type == BOMB ? Theme::bombHoverScale : Theme::hoverScale;
+                const double lift = type == BOMB ? Theme::bombLiftRatio : Theme::liftRatio;
+                const double growth = artwork.width() * (scale - 1) * progress / 2;
                 artwork.adjust(-growth, -growth, growth, growth);
-                artwork.translate(0, -qMin(Theme::maxLift, side * Theme::liftRatio) * progress);
+                artwork.translate(0, -qMin(Theme::maxLift, side * lift) * progress);
             }
-            drawGem(p, artwork, board_.getGem(pos));
+            drawGem(p, artwork, type);
         }
     }
     if (motion_)

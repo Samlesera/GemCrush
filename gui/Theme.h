@@ -36,6 +36,8 @@ inline const QColor hoverFill{255, 255, 255, 46};
 inline const QColor selectedFill{255, 226, 154, 56};
 inline constexpr int hoverInMs = 120, hoverOutMs = 100;
 inline constexpr double hoverScale = 1.06, liftRatio = 0.025, maxLift = 2.0;
+// Leave room for the spark under the rounded top-right board clip.
+inline constexpr double bombHoverScale = 1.03, bombLiftRatio = 0.012;
 inline constexpr auto hoverEasing = QEasingCurve::OutCubic;
 inline constexpr int swapForwardMs = 250, swapPauseMs = 100, swapReturnMs = 220;
 inline constexpr double swapArc = 0.06;

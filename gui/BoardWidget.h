@@ -32,6 +32,9 @@ public:
     bool animationBusy() const;
     void cancelAllAnimations();
     void setInputEnabled(bool enabled);
+    enum class InputMode { Disabled, Normal, BombOnly };
+    void setInputMode(InputMode mode);
+    InputMode inputMode() const { return inputMode_; }
     void pauseAnimations();
     void resumeAnimations();
     bool animationsPaused() const { return paused_; }
@@ -39,6 +42,7 @@ public:
 signals:
     void animationsPausedChanged(bool paused);
     void swapRequested(Position from, Position to);
+    void bombClicked(Position position);
     // Forward holds its final frame until releaseSwapFrame() acknowledges the handoff.
     void swapAnimationFinished();
     void eliminationAnimationFinished();
@@ -60,6 +64,7 @@ private:
 
     using Cell = std::optional<Position>;
     Cell positionAt(QPointF point) const;
+    bool allowsGem(GemType type) const;
     void highlight(Cell& current, Cell next);
     void setHover(Cell next);
     void animateHover(Position cell, bool entering);
@@ -72,7 +77,8 @@ private:
     void restoreHover();
     void clearInteraction();
     bool acceptsInput() const {
-        return inputEnabled_ && !paused_ && !animationBusy() && isVisible() && isEnabled();
+        return inputEnabled_ && inputMode_ != InputMode::Disabled && !paused_
+            && !animationBusy() && isVisible() && isEnabled();
     }
     void syncPause();
     QPointer<QWidget> observedWindow_;
@@ -119,11 +125,13 @@ private:
 
     const Board& board_;
     bool inputEnabled_ = true;
+    InputMode inputMode_ = InputMode::Normal;
     Cell hovered_, selected_;
     QHash<int, QVariantAnimation*> transitions_;
     struct Press {
         Position cell;
         QPointF point;
+        GemType type;
         bool dragged = false;
     };
     std::optional<Press> press_;
