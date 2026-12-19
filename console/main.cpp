@@ -655,19 +655,21 @@ void testEliminate()
           removed[RED] == 0 && removed[YELLOW] == 0, "Color totals");
     Board expected;
     expected.setGem(pos(7, 7), YELLOW);
+    expected.setGem(pos(3, 3), BOMB);
     check(sameBoard(board, expected), "Clear exactly the matched cells");
     match.findMatch(board, list);
     n = e.clearGem(board, list, removed);
     check(n == 0 && sameBoard(board, expected), "No match leaves board alone");
     check(removed[BLUE] == 0 && removed[GREEN] == 0, "Reset totals each round");
 
-    // 最坏情况。每个格子都同时属于横线和竖线。
+    // 每行同色、上下异色。64 格全清，没有交点。
     for(int i = 0; i < ROW; i++)
-        for(int j = 0; j < COL; j++) board.setGem(pos(i, j), RED);
+        for(int j = 0; j < COL; j++) board.setGem(pos(i, j), (GemType)(RED + i % COLOR_NUM));
     match.findMatch(board, list);
     n = e.clearGem(board, list, removed);
     Board blank;
-    check(n == MAX_SIZE && removed[RED] == MAX_SIZE &&
+    check(n == MAX_SIZE && removed[RED] == 16 && removed[YELLOW] == 16 &&
+          removed[BLUE] == 16 && removed[GREEN] == 16 &&
           sameBoard(board, blank), "All 64 cells cleared exactly once");
     e.dropGem(board);
     check(sameBoard(board, blank), "All columns empty");
@@ -804,25 +806,55 @@ Level firstLevel()
     return first;
 }
 
+// 先检查仓库根目录下的 data，再检查从 console 运行时的上一级。
+// 找到文件但格式有误时要明确报警，避免误读另一个同名文件。
+bool loadCampaign(Game &game)
+{
+    const char *paths[] = {"data/levels.txt", "../data/levels.txt"};
+    for(int i = 0; i < 2; i++)
+    {
+        FILE *fp = fopen(paths[i], "r");
+        if(!fp) continue;
+        fclose(fp);
+        if(!game.loadLevels(paths[i]))
+        {
+            printf("Invalid level file: %s. Check 5 rows / 6 columns.\n", paths[i]);
+            return false;
+        }
+        printf("Loaded %s\n", paths[i]);
+        return true;
+    }
+    printf("Cannot open data/levels.txt or ../data/levels.txt.\n");
+    printf("Check the working directory and the .txt extension.\n");
+    return false;
+}
+
 void showGame(const Game &game)
 {
     printBoard(game.getBoard());
-    printf("Steps: %d  Score: %d  Chain: %d  Blue left: %d  Green left: %d\n",
-           game.getStep(), game.getScore(), game.getChain(),
+    printf("Level %d  Steps: %d  Score: %d  Chain: %d\n",
+           game.getLevelId(), game.getStep(), game.getScore(), game.getChain());
+    printf("Left: R=%d Y=%d B=%d G=%d\n",
+           game.getTarget(RED), game.getTarget(YELLOW),
            game.getTarget(BLUE), game.getTarget(GREEN));
-    if(game.getStatus() == WIN) printf("You win!\n");
-    if(game.getStatus() == LOSE) printf("No moves left. You lose.\n");
+    if(game.getStatus() == BOMB_ONLY) printf("Zero steps: click X with row col X.\n");
+    if(game.isAllClear()) printf("All five levels cleared!\n");
+    else if(game.getStatus() == WIN) printf("Level cleared!\n");
+    else if(game.getStatus() == LOSE) printf("Out of steps. Try again.\n");
 }
 
-// 所有输入均在控制台解释。Game 只接收两个坐标。
+// 12 使用文件中的五关。N 下一关，R 重试当前关，Q 返回菜单。
 void playGame()
 {
     Game game(firstLevel());
+    if(!loadCampaign(game)) return;
     while(true)
     {
         showGame(game);
-        if(game.getStatus() != PLAYING) return;
-        printf("Row col W/A/S/D (example: 0 1 S), R restart, Q menu: ");
+        if(game.isAllClear()) printf("R replay level 5, Q menu: ");
+        else if(game.getStatus() == WIN) printf("N next, R retry, Q menu: ");
+        else if(game.getStatus() == LOSE) printf("R retry, Q menu: ");
+        else printf("Row col W/A/S/D or row col X, R restart, Q menu: ");
         char input[80], direction, extra;
         if(!fgets(input, sizeof(input), stdin)) return;
         if(input[0] == 'q' || input[0] == 'Q') return;
@@ -831,25 +863,42 @@ void playGame()
             game.restart();
             continue;
         }
+        if(input[0] == 'n' || input[0] == 'N')
+        {
+            if(!game.nextLevel()) printf("Cannot advance yet.\n");
+            continue;
+        }
+        if(game.getStatus() == WIN || game.getStatus() == LOSE) continue;
         Position a;
         if(sscanf(input, "%3d %3d %c %c", &a.row, &a.col, &direction, &extra) != 3)
         {
             printf("Invalid input.\n");
             continue;
         }
-        Position b = a;
-        switch(direction)
+        if(direction == 'X' || direction == 'x')
         {
-            case 'W': case 'w': b.row--; break;
-            case 'A': case 'a': b.col--; break;
-            case 'S': case 's': b.row++; break;
-            case 'D': case 'd': b.col++; break;
-            default: printf("Invalid direction.\n"); continue;
+            if(!game.clickBomb(a))
+            {
+                printf("No clickable bomb here.\n");
+                continue;
+            }
         }
-        if(!game.moveGem(a, b))
+        else
         {
-            printf("Invalid move. No step used.\n");
-            continue;
+            Position b = a;
+            switch(direction)
+            {
+                case 'W': case 'w': b.row--; break;
+                case 'A': case 'a': b.col--; break;
+                case 'S': case 's': b.row++; break;
+                case 'D': case 'd': b.col++; break;
+                default: printf("Invalid direction.\n"); continue;
+            }
+            if(!game.moveGem(a, b))
+            {
+                printf("Invalid move. No step used.\n");
+                continue;
+            }
         }
 
         // 只由控制台连续推进，不能在每轮级联时重新调用 moveGem。
@@ -947,7 +996,8 @@ bool verifyTurn(Game &game, bool trace)
                     {
                         Position p = pos(i, j);
                         GemType old = before.getGem(p);
-                        if(game.getGem(p) == EMPTY && old >= RED && old <= GREEN)
+                        if((game.getGem(p) == EMPTY || game.getGem(p) == BOMB) &&
+                           old >= RED && old <= GREEN)
                         {
                             n++;
                             if(left[old] > 0) left[old]--;
@@ -983,7 +1033,8 @@ bool verifyTurn(Game &game, bool trace)
             bool done = true;
             for(int k = RED; k <= GREEN; k++) if(left[k] > 0) done = false;
             if(done) return game.getStatus() == WIN;
-            if(beforeSteps == 1) return game.getStatus() == LOSE;
+            if(beforeSteps == 1) return game.getStatus() ==
+                (m.hasBomb(game.getBoard()) ? BOMB_ONLY : LOSE);
             return game.getStatus() == PLAYING && m.hasValidMove(game.getBoard());
         }
         if(game.getStatus() != PLAYING) return false;
@@ -1073,6 +1124,476 @@ void testGame()
 }
 
 
+// 第七阶段。直接造棋盘测试 Eliminate，不向 Game 暴露可写的棋盘。
+int clearSample(Board &board, int removed[])
+{
+    Match match;
+    SqList list;
+    Eliminate e;
+    match.findMatch(board, list);
+    return e.clearGem(board, list, removed);
+}
+
+void demoBomb()
+{
+    Board board;
+    makeDeadBoard(board);
+    for(int j = 2; j <= 4; j++) board.setGem(pos(3, j), BOMB);
+    printf("\nClick (3,2). X = bomb. The third bomb is outside the first blast.\n");
+    printBoard(board);
+    Eliminate e;
+    int removed[COLOR_NUM + 1];
+    int n = e.explodeBomb(board, pos(3, 2), removed);
+    printf("After BFS: 3 bombs + %d ordinary gems. Expected holes: 15\n", n);
+    printBoard(board);
+    e.dropGem(board);
+    printf("After gravity\n");
+    printBoard(board);
+    e.fillGem(board);
+    printf("After refill\n");
+    printBoard(board);
+}
+
+void testSpecialClear()
+{
+    int removed[COLOR_NUM + 1];
+    int n;
+    Board blank, b, expected;
+    Eliminate e;
+
+    // 横向四连。左右两侧的不同颜色也要计入消除数。
+    for(int j = 0; j < COL; j++)
+        b.setGem(pos(0, j), (j >= 2 && j <= 5) ? RED : BLUE);
+    b.setGem(pos(1, 6), YELLOW);
+    expected.setGem(pos(1, 6), YELLOW);
+    n = clearSample(b, removed);
+    check(n == 8 && removed[RED] == 4 && removed[BLUE] == 4 &&
+          sameBoard(b, expected), "Horizontal 4 clears full row including other colors");
+
+    b = blank;
+    for(int i = 0; i < ROW; i++)
+        b.setGem(pos(i, 7), i < 5 ? GREEN : YELLOW);
+    n = clearSample(b, removed);
+    check(n == 8 && removed[GREEN] == 5 && removed[YELLOW] == 3 &&
+          sameBoard(b, blank), "Vertical 5 clears full last column");
+
+    b = blank;
+    for(int j = 1; j <= 3; j++) b.setGem(pos(2, j), RED);
+    b.setGem(pos(2, 0), GREEN);
+    b.setGem(pos(2, 4), BLUE);
+    n = clearSample(b, removed);
+    check(n == 3 && b.getGem(pos(2, 0)) == GREEN &&
+          b.getGem(pos(2, 4)) == BLUE, "Ordinary 3 stops at endpoints");
+
+    b = blank;
+    for(int k = 0; k < 3; k++)
+    {
+        b.setGem(pos(1, 1 + k), BLUE);
+        b.setGem(pos(1 + k, 1), BLUE);
+    }
+    n = clearSample(b, removed);
+    check(n == 5 && sameBoard(b, blank), "L has no bomb");
+
+    b = blank;
+    for(int k = 0; k < 3; k++)
+    {
+        b.setGem(pos(1, 1 + k), BLUE);
+        b.setGem(pos(1 + k, 2), BLUE);
+    }
+    n = clearSample(b, removed);
+    expected = blank;
+    expected.setGem(pos(1, 2), BOMB);
+    check(n == 5 && removed[BLUE] == 5 && sameBoard(b, expected), "T creates bomb, count center once");
+    e.dropGem(b);
+    check(b.getGem(pos(7, 2)) == BOMB && b.getGem(pos(1, 2)) == EMPTY, "New bomb falls");
+
+    // 横四连与 T 交点重叠。第 6 列旧炸弹炸到交点，新炸弹仍须保留。
+    b = blank;
+    for(int j = 0; j < COL; j++)
+        b.setGem(pos(2, j), j >= 2 && j <= 5 ? RED : BLUE);
+    b.setGem(pos(2, 6), BOMB);
+    b.setGem(pos(1, 5), RED);
+    b.setGem(pos(3, 5), RED);
+    b.setGem(pos(1, 7), GREEN);
+    b.setGem(pos(1, 4), YELLOW);
+    expected = blank;
+    expected.setGem(pos(2, 5), BOMB);
+    expected.setGem(pos(1, 4), YELLOW);
+    n = clearSample(b, removed);
+    check(n == 10 && removed[RED] == 6 && removed[BLUE] == 3 && removed[GREEN] == 1 &&
+          sameBoard(b, expected), "Row hits old bomb, new T bomb survives the same round");
+
+    // 延长后的清除范围不能用来判断交点。
+    b = blank;
+    for(int k = 0; k < 4; k++) b.setGem(pos(3, k), BLUE);
+    for(int i = 2; i <= 4; i++) b.setGem(pos(i, 6), BLUE);
+    n = clearSample(b, removed);
+    check(n == 7 && sameBoard(b, blank), "Extended row cannot invent an intersection");
+
+    b = blank;
+    for(int k = 0; k < 8; k++)
+    {
+        b.setGem(pos(2, k), GREEN);
+        b.setGem(pos(k, 4), GREEN);
+    }
+    n = clearSample(b, removed);
+    expected = blank;
+    expected.setGem(pos(2, 4), BOMB);
+    check(n == 15 && removed[GREEN] == 15 && sameBoard(b, expected), "Full row and column overlap once");
+
+    // 满盘极端样例。除四个角是双端点外，其他交点均可生成炸弹。
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            b.setGem(pos(i, j), RED);
+            bool corner = (i == 0 || i == ROW - 1) && (j == 0 || j == COL - 1);
+            expected.setGem(pos(i, j), corner ? EMPTY : BOMB);
+        }
+    n = clearSample(b, removed);
+    check(n == 64 && removed[RED] == 64 && sameBoard(b, expected), "Multiple intersections and 64-cell limit");
+
+    makeDeadBoard(b);
+    expected = b;
+    n = e.explodeBomb(b, pos(-1, 0), removed);
+    check(n == 0 && removed[RED] == 0 && sameBoard(b, expected), "Reject out-of-bounds click");
+    n = e.explodeBomb(b, pos(3, 3), removed);
+    check(n == 0 && sameBoard(b, expected), "Reject ordinary gem click");
+
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            makeDeadBoard(b);
+            b.setGem(pos(i, j), BOMB);
+            expected = b;
+            int number = -1;
+            for(int r = 0; r < ROW; r++)
+                for(int c = 0; c < COL; c++)
+                    if(abs(r - i) <= 1 && abs(c - j) <= 1)
+                    {
+                        expected.setGem(pos(r, c), EMPTY);
+                        number++;
+                    }
+            n = e.explodeBomb(b, pos(i, j), removed);
+            if(n != number || !sameBoard(b, expected))
+            {
+                check(false, "Single bomb at all 64 positions");
+                return;
+            }
+        }
+    check(true, "Single bomb at all 64 positions: corner 3, edge 5, center 8");
+
+    makeDeadBoard(b);
+    for(int j = 2; j <= 4; j++) b.setGem(pos(3, j), BOMB);
+    b.setGem(pos(7, 7), BOMB);
+    expected = b;
+    int colors[COLOR_NUM + 1] = {};
+    for(int i = 2; i <= 4; i++)
+        for(int j = 1; j <= 5; j++)
+        {
+            GemType gem = b.getGem(pos(i, j));
+            if(gem >= RED && gem <= GREEN) colors[gem]++;
+            expected.setGem(pos(i, j), EMPTY);
+        }
+    n = e.explodeBomb(b, pos(3, 2), removed);
+    check(n == 12 && sameBoard(b, expected), "A -> B -> C, leave distant bomb alone");
+    check(removed[RED] == colors[RED] && removed[YELLOW] == colors[YELLOW] &&
+          removed[BLUE] == colors[BLUE] && removed[GREEN] == colors[GREEN], "Overlapping blasts count colors once");
+
+    makeDeadBoard(b);
+    b.setGem(pos(0, 0), BOMB);
+    b.setGem(pos(1, 1), BOMB);
+    n = e.explodeBomb(b, pos(0, 0), removed);
+    check(n == 7 && b.getGem(pos(2, 2)) == EMPTY, "Diagonal chain");
+
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++) b.setGem(pos(i, j), BOMB);
+    n = e.explodeBomb(b, pos(3, 3), removed);
+    check(n == 0 && sameBoard(b, blank), "64 bombs terminate and award no color points");
+}
+
+
+// 用真实的交换产生炸弹，避免为了测试给 Game 增加改棋盘的后门。
+bool finishAction(Game &g)
+{
+    for(int i = 0; i < 1000 && g.getPhase() != WAIT_INPUT; i++) g.nextStep();
+    return g.getPhase() == WAIT_INPUT && isStable(g.getBoard());
+}
+
+Level bombLevel(int steps)
+{
+    Level level = firstLevel();
+    level.maxSteps = steps;
+    for(int k = RED; k <= GREEN; k++) level.target[k] = 10000;
+    return level;
+}
+
+// 找到一次产生炸弹的交换，且点击后棋盘不再有炸弹。
+bool findBombCase(unsigned int &seed, Position &a, Position &b, Position &p)
+{
+    Match m;
+    for(seed = 1; seed <= 200; seed++)
+    {
+        srand(seed);
+        Game g(bombLevel(1));
+        const Board &board = g.getBoard();
+        for(int i = 0; i < ROW; i++)
+            for(int j = 0; j < COL; j++)
+                for(int d = 0; d < 2; d++)
+                {
+                    a = pos(i, j);
+                    b = pos(i + d, j + 1 - d);
+                    if(!m.canSwap(board, a, b)) continue;
+                    Board copy = board;
+                    copy.swapGem(a, b);
+                    SqList lines;
+                    m.findMatch(copy, lines);
+                    if(lines.getLength() < 2) continue;
+                    srand(seed);
+                    Game sample(bombLevel(1));
+                    if(!sample.moveGem(a, b) || !finishAction(sample)) return false;
+                    if(!m.hasBomb(sample.getBoard())) continue;
+                    for(int r = 0; r < ROW; r++)
+                        for(int c = 0; c < COL; c++)
+                        {
+                            p = pos(r, c);
+                            if(sample.getGem(p) != BOMB) continue;
+                            if(!sample.clickBomb(p) || !finishAction(sample)) return false;
+                            if(!m.hasBomb(sample.getBoard())) return true;
+                            // 若仍有炸弹，换下一次开局或走法。
+                            r = ROW;
+                            break;
+                        }
+                }
+    }
+    return false;
+}
+
+void testBombGame()
+{
+    unsigned int seed;
+    Position a, b, p;
+    if(!findBombCase(seed, a, b, p))
+    {
+        check(false, "No playable bomb example found. Check creation and clicks.");
+        return;
+    }
+    printf("Seed %u: (%d,%d) -> (%d,%d), click X at (%d,%d)\n",
+           seed, a.row, a.col, b.row, b.col, p.row, p.col);
+    srand(seed);
+    Game g(bombLevel(1));
+    Board start = g.getBoard();
+    check(!g.clickBomb(pos(0, 0)) && !g.clickBomb(pos(-1, 0)) &&
+          sameBoard(start, g.getBoard()) && g.getStep() == 1, "Reject invalid click in Game");
+    check(g.moveGem(a, b) && !g.clickBomb(p) && finishAction(g) &&
+          g.getStep() == 0 && g.getStatus() == BOMB_ONLY &&
+          g.getGem(p) == BOMB, "Last swap creates a clickable bomb");
+    printBoard(g.getBoard());
+    Board before = g.getBoard();
+    check(!g.moveGem(a, b) && sameBoard(before, g.getBoard()), "Zero steps block swaps");
+    int score = g.getScore();
+    int left[COLOR_NUM + 1] = {};
+    for(int i = RED; i <= GREEN; i++) left[i] = g.getTarget((GemType)i);
+    check(g.clickBomb(p) && g.getStep() == 0 && g.getPhase() == ELIMINATING &&
+          g.getChain() == 0 && sameBoard(before, g.getBoard()), "Accept free click, postpone explosion");
+    check(!g.clickBomb(p) && !g.moveGem(a,b), "Block repeated input");
+    g.nextStep();
+    int count = 0;
+    GemType color = EMPTY;
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            Position q = pos(i, j);
+            GemType gem = before.getGem(q);
+            if(gem >= RED && gem <= GREEN && g.getGem(q) == EMPTY)
+            {
+                count++;
+                color = gem;
+                left[gem]--;
+            }
+        }
+    bool correct = true;
+    for(int i = RED; i <= GREEN; i++)
+        if(g.getTarget((GemType)i) != left[i]) correct = false;
+    check(count > 0 && g.getPhase() == FALLING && g.getStep() == 0 &&
+          g.getChain() == 1 && g.getScore() == score + 10 * count && correct,
+          "Bomb score and remaining goals");
+    check(finishAction(g) && g.getStatus() == LOSE && !g.clickBomb(p),
+          "No bombs or steps and goals unfinished");
+    if(color == EMPTY) return;
+
+    // 同一开局同一走法，只改目标，使最后一次免费爆炸恰好能通关。
+    Level win = bombLevel(1);
+    for(int i = RED; i <= GREEN; i++) win.target[i] = 0;
+    win.target[color] = 10000 - left[color];
+    srand(seed);
+    g.startGame(win);
+    check(g.moveGem(a,b) && finishAction(g) && g.getStatus() == BOMB_ONLY &&
+          g.clickBomb(p) && finishAction(g) && g.getStatus() == WIN &&
+          g.getStep() == 0 && !g.clickBomb(p), "Free click at zero steps wins");
+
+    srand(seed);
+    g.startGame(bombLevel(5));
+    check(g.moveGem(a,b) && finishAction(g) && g.getStep() == 4 &&
+          g.clickBomb(p) && finishAction(g) && g.getStep() == 4, "Free click also works during PLAYING");
+    srand(seed);
+    g.startGame(bombLevel(5));
+    bool pending = g.moveGem(a,b) && finishAction(g) && g.clickBomb(p);
+    g.restart();
+    check(pending && g.getStep() == 5 && g.getScore() == 0 && verifyTurn(g, false),
+          "Restart cancels pending bomb");
+}
+
+// 第八阶段。只用于核对计划中的原始五关，改过关卡参数时同步更新这里。
+bool standardLevel(const Game &g, int id)
+{
+    const int config[MAX_LEVEL][5] = {
+        {20, 0, 0, 10, 10},
+        {18, 15, 15, 0, 0},
+        {18, 12, 0, 12, 12},
+        {16, 15, 15, 15, 15},
+        {15, 20, 20, 20, 20}
+    };
+    if(id < 1 || id > MAX_LEVEL || g.getLevelId() != id) return false;
+    if(g.getStep() != config[id-1][0] || g.getScore() != 0 ||
+       g.getChain() != 0 || g.getStatus() != PLAYING ||
+       g.getPhase() != WAIT_INPUT || g.isAllClear()) return false;
+    for(int k = RED; k <= GREEN; k++)
+        if(g.getTarget((GemType)k) != config[id-1][k]) return false;
+    Match m;
+    return isStable(g.getBoard()) && m.hasValidMove(g.getBoard());
+}
+
+void testLevelFile()
+{
+    srand(2026);
+    Game game(firstLevel());
+    check(!game.nextLevel() && !game.isAllClear(), "Single-level compatibility");
+    if(!loadCampaign(game))
+    {
+        check(false, "Open and parse five levels");
+        return;
+    }
+    check(standardLevel(game, 1), "Level 1: 20 steps, B=10 G=10");
+    check(!game.nextLevel() && standardLevel(game, 1), "No skipping levels");
+
+    Position a, b;
+    if(!findTestPair(game.getBoard(), true, a, b) || !game.moveGem(a,b))
+    {
+        check(false, "Start a legal action");
+        return;
+    }
+    check(!game.nextLevel() && game.getPhase() == SWAPPING, "No advancing during animation");
+    if(!finishAction(game))
+    {
+        check(false, "Action settles");
+        return;
+    }
+    Board before = game.getBoard();
+    int prevScore = game.getScore();
+    int prevSteps = game.getStep();
+    check(!game.loadLevels("missing__gemcrush__file.txt") &&
+          sameBoard(before, game.getBoard()) && game.getStep() == prevSteps &&
+          game.getScore() == prevScore && game.getLevelId() == 1,
+          "Missing file keeps the current game");
+    game.restart();
+    check(standardLevel(game, 1), "Retry restores level");
+    Level single = firstLevel();
+    single.id = 5;
+    single.maxSteps = 1;
+    single.target[BLUE] = 10000;
+    game.startGame(single);
+    check(game.getLevelId() == 5 && game.getStep() == 1 &&
+          !game.isAllClear() && !game.nextLevel(), "Custom single level still supported");
+    check(loadCampaign(game) && standardLevel(game, 1), "Reload starts at level 1");
+}
+
+// 测试专用。重复采用第一个合法操作，实际调用 moveGem、clickBomb、nextStep。
+// 不修改棋盘，不直接设置胜负，不会在普通游玩菜单中给出任何提示。
+bool takeTestAction(Game &g)
+{
+    for(int i = 0; i < ROW; i++)
+        for(int j = 0; j < COL; j++)
+        {
+            Position p = pos(i, j);
+            if(g.getGem(p) == BOMB)
+                return g.clickBomb(p) && finishAction(g);
+        }
+    Position a, b;
+    return findTestPair(g.getBoard(), true, a, b) &&
+           g.moveGem(a, b) && finishAction(g);
+}
+
+void testCampaign()
+{
+    srand(2026);
+    Game game(firstLevel());
+    if(!loadCampaign(game))
+    {
+        check(false, "Open and parse five levels");
+        return;
+    }
+    for(int id = 1; id <= MAX_LEVEL; id++)
+    {
+        printf("\nLevel %d  Steps=%d R=%d Y=%d B=%d G=%d\n", game.getLevelId(),
+               game.getStep(), game.getTarget(RED), game.getTarget(YELLOW),
+               game.getTarget(BLUE), game.getTarget(GREEN));
+        check(standardLevel(game, id), "Correct level data and fresh board");
+
+        int attempts = 0;
+        while(game.getStatus() != WIN && attempts < 100)
+        {
+            attempts++;
+            int actions = 0;
+            while(game.getStatus() == PLAYING || game.getStatus() == BOMB_ONLY)
+            {
+                if(++actions > 300 || !takeTestAction(game))
+                {
+                    check(false, "Every action settles");
+                    return;
+                }
+            }
+            if(game.getStatus() == LOSE)
+            {
+                if(game.nextLevel())
+                {
+                    check(false, "Loss must not advance");
+                    return;
+                }
+                game.restart();
+                if(!standardLevel(game, id))
+                {
+                    check(false, "Loss retry resets same level");
+                    return;
+                }
+            }
+        }
+        if(game.getStatus() != WIN)
+        {
+            check(false, "Test move sequence did not win within 100 tries");
+            return;
+        }
+        printf("Cleared level %d in %d attempt(s). Score %d, steps left %d.\n",
+               id, attempts, game.getScore(), game.getStep());
+        bool done = true;
+        for(int k = RED; k <= GREEN; k++)
+            if(game.getTarget((GemType)k) != 0) done = false;
+        check(done && game.getPhase() == WAIT_INPUT &&
+              game.isAllClear() == (id == MAX_LEVEL), "Win and final-level flag");
+        if(id < MAX_LEVEL)
+        {
+            bool advanced = game.nextLevel();
+            check(advanced && game.getLevelId() == id + 1, "Advance exactly one level");
+            if(!advanced) return;
+        }
+    }
+    Board before = game.getBoard();
+    int score = game.getScore();
+    check(!game.nextLevel() && game.isAllClear() && game.getScore() == score &&
+          sameBoard(before, game.getBoard()), "No level 6, keep final result");
+    game.restart();
+    check(standardLevel(game, MAX_LEVEL), "Replay level 5");
+}
+
 int main()
 {
     srand((unsigned int)time(NULL));
@@ -1090,9 +1611,14 @@ int main()
         printf("9. Manual swap (random board)\n");
         printf("10. One round step by step\n");
         printf("11. Run all Eliminate tests\n");
-        printf("12. Play level 1 (Game)\n");
+        printf("12. Play campaign (levels 1-5)\n");
         printf("13. Run all Game tests\n");
         printf("14. Replay one cascade\n");
+        printf("15. Three-bomb BFS demo\n");
+        printf("16. Special clear and bomb tests\n");
+        printf("17. Zero-step bomb tests\n");
+        printf("18. Level file and restart tests\n");
+        printf("19. Play through all five levels (test)\n");
         printf("0. Exit\n");
         printf("Enter your choice: ");
 
@@ -1133,6 +1659,11 @@ int main()
             case 12: playGame(); break;
             case 13: testGame(); srand((unsigned int)time(NULL)); break;
             case 14: check(cascadeDemo(true), "Cascade replay"); srand((unsigned int)time(NULL)); break;
+            case 15: demoBomb(); break;
+            case 16: testSpecialClear(); break;
+            case 17: testBombGame(); srand((unsigned int)time(NULL)); break;
+            case 18: testLevelFile(); srand((unsigned int)time(NULL)); break;
+            case 19: testCampaign(); srand((unsigned int)time(NULL)); break;
             case 0: printf("Goodbye!\n"); return 0;
             default: printf("Invalid choice!\n");
         }

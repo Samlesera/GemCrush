@@ -1,5 +1,8 @@
 //实现游戏主流程
 #include "Game.h"
+#include <stdio.h>	//文件读写操作 
+#include <string.h>
+#include <limits.h>	//判断整数是否溢出 
 
 //子函数1：构造函数
 //创建Game对象时，需要传入一个关卡信息 
@@ -11,6 +14,7 @@ Game::Game(const Level &config){
 //首先将关卡信息传入到level中保存，之后进行初始化 
 void Game::startGame(const Level &config){
 	
+	inCampaign=false;
 	level=config;
 	
 	restart();
@@ -33,6 +37,7 @@ void Game::restart(){
 	
 	//清空之前的匹配结果
 	lines.clear();
+	bombPending=false;	//避免重新开始时保留上一局未处理的炸弹请求 
 	//初始化游戏状态
 	status=PLAYING;
 	//等待玩家输入
@@ -115,7 +120,18 @@ void Game::clearRound(){
 	int removed[COLOR_NUM+1];
 	
 	//执行消除并获取消除总数
-	int count=eliminate.clearGem(board,lines,removed);
+	//int count=eliminate.clearGem(board,lines,removed);
+	//新版本需要考虑是否是玩家主动引爆炸弹
+	int count;
+	if(bombPending){
+		//玩家主动引爆炸弹
+		count=eliminate.explodeBomb(board,bombPos,removed);
+		bombPending=false;//恢复普通消除模式 
+	}else{
+		
+		//正常匹配消除
+		count=eliminate.clearGem(board,lines,removed); 
+	}
 	
 	//级联次数增加 
 	chain++; 
@@ -156,8 +172,20 @@ void Game::checkResult(){
 	}
 	
 	//目标未完成且步数耗尽
+	/*
 	else if(steps==0){
 		status=LOSE;
+	}*/
+	
+	else if(steps==0){
+		//还有炸弹可以点击
+		if(match.hasBomb(board)){
+			status=BOMB_ONLY;
+		}else{
+			
+			//没有炸弹，游戏失败 
+			status=LOSE;
+		}
 	}
 	
 	//游戏尚未结束但出现死局
@@ -222,3 +250,136 @@ void Game::nextStep(){
 		} 
 	}//switch
 } 
+
+//子函数13：接收玩家点击炸弹操作
+bool Game::clickBomb(Position p){
+	//必须处于等待输入阶段
+	if(phase!=WAIT_INPUT){
+		return false;
+	}
+	
+	//正常游戏或只允许使用炸弹
+	if(status!=PLAYING&&status!=BOMB_ONLY){
+		return false;
+	}
+	
+	//合法坐标且必须是炸弹
+	if(!board.isValidPosition(p)||board.getGem(p)!=BOMB){
+		return false;
+	}
+	
+	//保存炸弹坐标
+	bombPos=p;
+	
+	//标记本轮主动引爆
+	bombPending=true;
+	
+	//重置级联次数
+	chain=0;
+	
+	//直接进入消除阶段
+	phase=ELIMINATING;
+	
+	return true; 
+}
+//没有steps--是因为点击炸弹爆炸不消耗步数 
+
+//子函数14：关卡模式
+
+//文件内的辅助函数。读取一行中的六个非负整数，不接受多余字段。
+static bool parseLevelRow(const char *s, int id, Level &out)
+{
+    int value[6];
+    int i=0;
+    for(int k=0;k<6;k++)
+    {
+        while(s[i]==' '||s[i]=='\t') i++;
+        if(s[i]<'0'||s[i]>'9') return false;
+
+        int n=0;
+        while(s[i]>='0'&&s[i]<='9')
+        {
+            int digit=s[i]-'0';
+            if(n>(INT_MAX-digit)/10) return false;
+            n=n*10+digit;
+            i++;
+        }
+        value[k]=n;
+    }
+
+    while(s[i]==' '||s[i]=='\t'||s[i] =='\r'||s[i]=='\n') i++;
+    if(s[i]!='\0') return false;
+    if(value[0]!=id||value[1]==0) return false;
+
+    out.id=id;
+    out.maxSteps=value[1];
+    out.target[0]=0;
+    bool hasGoal=false;
+    for(int color=RED;color<=GREEN;color++)
+    {
+        out.target[color]=value[color + 1];
+        if(out.target[color]>0) hasGoal = true;
+    }
+    return hasGoal;
+}
+
+// 读入完整关卡表。失败时保留原来的关卡、棋盘和分数。
+bool Game::loadLevels(const char *path)
+{
+    if(!path||!path[0]||phase!=WAIT_INPUT) return false;
+    FILE *fp=fopen(path, "r");
+    if(!fp) return false;
+
+    Level temp[MAX_LEVEL];
+    char line[128];
+    int count=0;
+    bool ok=true;
+
+    while(fgets(line,sizeof(line),fp))
+    {
+        // 防止超长行被分成两条记录。
+        if(!strchr(line,'\n')&&!feof(fp))
+        {
+            ok=false;
+            break;
+        }
+
+        const char *s = line;
+        // 兼容文本编辑器在文件开头写入的 UTF-8 BOM。
+        if(count==0&&strncmp(s,"\xEF\xBB\xBF",3)==0) s+=3;
+        if(s[strspn(s," \t\r\n")]=='\0') continue;
+
+        if(count>=MAX_LEVEL||!parseLevelRow(s,count+1,temp[count]))
+        {
+            ok=false;
+            break;
+        }
+        count++;
+    }
+
+    if(ferror(fp)) ok=false;
+    fclose(fp);
+    if(!ok||count!=MAX_LEVEL) return false;
+
+    for(int i=0;i<MAX_LEVEL;i++) levels[i]=temp[i];
+    inCampaign=true;
+    level=levels[0];
+    restart();
+    return true;
+}
+
+//进入下一关
+bool Game::nextLevel(){
+	if(!inCampaign||phase!=WAIT_INPUT||status!=WIN){
+		return false;
+	}
+	
+	if(level.id<1||level.id>=MAX_LEVEL)	return false;
+	
+	//当前关卡编号恰等于下一关的数组下标 
+	level=levels[level.id];
+	
+	restart();
+	
+	return true;
+}
