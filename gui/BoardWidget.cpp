@@ -1,6 +1,7 @@
 #include "BoardWidget.h"
 #include "Board.h"
 #include "GemRenderer.h"
+#include "EliminationRenderer.h"
 #include "Theme.h"
 
 #include <QMouseEvent>
@@ -36,9 +37,8 @@ BoardWidget::BoardWidget(const Board& board, QWidget* parent)
                 emit fallingAnimationFinished();
             return;
         }
-        if (!disappearing_.isEmpty()) {
-            disappearing_.clear();
-            fragments_.clear();
+        if (eliminating()) {
+            clearElimination();
             restoreHover();
             update();
             emit eliminationAnimationFinished();
@@ -96,7 +96,7 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
     if (paused_ || animationBusy())
         return false;
 
-    QHash<int, GemType> changes;
+    QHash<int, GemType> changes, creations;
     for (int row = 0; row < ROW; ++row) {
         for (int col = 0; col < COL; ++col) {
             const Position pos{row, col};
@@ -104,14 +104,15 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
             const GemType newGem = after.getGem(pos);
             if (oldGem == newGem)
                 continue;
-            if (oldGem < RED || oldGem > GREEN || newGem != EMPTY) {
+            if (oldGem < RED || oldGem > GREEN || (newGem != EMPTY && newGem != BOMB)) {
                 qWarning("Unsupported elimination at (%d,%d): %d -> %d", row, col, oldGem, newGem);
                 return false;
             }
-            changes.insert(row * COL + col, oldGem);
+            auto& batch = newGem == BOMB ? creations : changes;
+            batch.insert(row * COL + col, oldGem);
         }
     }
-    if (changes.isEmpty())
+    if (changes.isEmpty() && creations.isEmpty())
         return false;
 
     clearInteraction();
@@ -120,7 +121,8 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
             fragments_.insert(type, splitGem(type));
     }
     disappearing_.swap(changes);
-    startBatch(Theme::eliminationMs);
+    formingBombs_.swap(creations);
+    startBatch(formingBombs_.isEmpty() ? Theme::eliminationMs : Theme::creationMs);
     return true;
 }
 
@@ -201,10 +203,16 @@ QList<BoardWidget::Fragment> BoardWidget::splitGem(GemType type)
     return pieces;
 }
 
-void BoardWidget::drawElimination(QPainter& p, const QRectF& grid) const
+void BoardWidget::clearElimination()
+{
+    disappearing_.clear();
+    formingBombs_.clear();
+    fragments_.clear();
+}
+
+void BoardWidget::drawShattering(QPainter& p, const QRectF& grid, double ms) const
 {
     using namespace Theme;
-    const double ms = double(timeline_->currentTime()) / timeline_->duration() * eliminationMs;
     const auto phase = [ms](int start, int end) {
         return qBound(0.0, (ms - start) / (end - start), 1.0);
     };
@@ -407,7 +415,7 @@ bool BoardWidget::appendEntries(const Board& before, const Board& after, QList<F
 
 bool BoardWidget::animationBusy() const
 {
-    return swapBusy() || !disappearing_.isEmpty() || !falls_.isEmpty();
+    return swapBusy() || eliminating() || !falls_.isEmpty();
 }
 
 void BoardWidget::clearInteraction()
@@ -453,9 +461,8 @@ void BoardWidget::cancelAllAnimations()
 {
     timeline_->stop();
     motion_.reset();
-    disappearing_.clear();
+    clearElimination();
     clearFalls();
-    fragments_.clear();
     clearInteraction();
 }
 
@@ -857,7 +864,8 @@ void BoardWidget::paintEvent(QPaintEvent*)
         for (int col = 0; col < COL; ++col) {
             const QRectF cell = cellRect(grid, row, col);
             const Position pos{row, col};
-            if (disappearing_.contains(row * COL + col) || fallCells_.contains(row * COL + col))
+            const int index = row * COL + col;
+            if (disappearing_.contains(index) || formingBombs_.contains(index) || fallCells_.contains(index))
                 continue;
             if (motion_ && (sameCell(pos, motion_->from) || sameCell(pos, motion_->to)))
                 continue;
@@ -878,6 +886,15 @@ void BoardWidget::paintEvent(QPaintEvent*)
         drawSwap(p, grid);
     if (!falls_.isEmpty())
         drawFalls(p, grid);
-    if (!disappearing_.isEmpty())
-        drawElimination(p, grid);
+    if (eliminating()) {
+        // Batch values are logical milliseconds, even in a slowed preview.
+        const auto* batch = static_cast<QVariantAnimation*>(timeline_->animationAt(0));
+        const double ms = batch->currentValue().toDouble();
+        if (!disappearing_.isEmpty() && ms < Theme::eliminationMs)
+            drawShattering(p, grid, ms);
+        for (auto it = formingBombs_.cbegin(); it != formingBombs_.cend(); ++it) {
+            const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
+            drawBombCreation(p, cell, it.value(), ms);
+        }
+    }
 }

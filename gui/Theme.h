@@ -46,6 +46,19 @@ inline constexpr int fallUnitMs = 150, landingMs = 70;
 inline constexpr double landingSquash = 0.05, landingStretch = 0.03;
 
 inline constexpr int chargeMs = 45, fractureMs = 80, fadeMs = 210, eliminationMs = 340;
+inline constexpr int activateMs = 80, coreStartMs = 200, gatherMs = 260, revealMs = 280;
+inline constexpr int corePeakMs = 320, overshootMs = 420, recoilMs = 465, creationMs = 500;
+inline constexpr double tightenScale = .92, seedScale = .42, bombPeak = 1.08, recoilScale = .97;
+inline constexpr double haloRadius = .46, arcRadius = .41, trailLength = .17;
+inline const QColor warmWhite{"#fffbea"}, paleGold{"#ffdc84"};
+// Fixed local trajectories. Distances and half lengths are in cell units.
+struct Shard { double angle, distance, size, spin; };
+inline constexpr Shard inward[] = {
+    {  7, .89, .076,  93}, { 38, 1.08, .054, -72}, { 69, .74, .064, 124},
+    { 98, 1.16, .048, -97}, {124, .95, .082,  80}, {159, .72, .054, -63},
+    {185, 1.12, .065, 109}, {211, .86, .048, -88}, {245, .98, .079,  69},
+    {278, .78, .056,-113}, {309, 1.18, .067,  98}, {335, .81, .047, -83}
+};
 inline constexpr double peakScale = 1.10, glintRadius = 0.31, glintOpacity = 0.60;
 inline constexpr auto chargeCurve = QEasingCurve::OutCubic;
 inline constexpr auto scatterCurve = QEasingCurve::OutQuad;

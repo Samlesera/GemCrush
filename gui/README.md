@@ -77,13 +77,28 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 
 | 快照接口 | 对应完成信号 | 状态 |
 |---|---|---|
-| `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 已实现 |
+| `playElimination(const Board& before, const Board& after)` | `eliminationAnimationFinished()` | M4.1 普通碎裂，M4.8.1 炸弹生成 |
 | `playFalling(const Board& before, const Board& after)` | `fallingAnimationFinished()` | M4.2 已实现 |
 | `playFilling(const Board& before, const Board& after)` | `fillingAnimationFinished()` | M4.3 已实现 |
 
 `before` 和 `after` 是阶段前后的独立快照，只需在调用期间有效。请在真实棋盘完成消除后、下一次重绘前调用 `playElimination(before, after)`，并让真实棋盘保持消除后的布局直到交接。控件只复制变化位置和原宝石类型。
 
-仅接受全部变化均为普通宝石变成 EMPTY 的非空批次。主动画忙碌、无差异或含其他变化时整批返回 `false`，无需等待信号。其他变化会输出首个异常坐标及类型。返回 `true` 后，整批共用 340 ms 时间轴，依次蓄力、开裂、飞散和淡出，期间 `animationBusy()` 为真，`swapBusy()` 为假。正常结束时先清理并交还真实棋盘，再发一次完成信号，可在槽内同步启动下一段。调用 `cancelAllAnimations()` 会取消播放并跳过完成通知。外部输入开关独立生效。
+### M4.8.1 消除与炸弹生成
+
+每次 ELIMINATING 只调用一次 `playElimination(before, after)`，位置和类型以快照为准。
+
+| 快照变化 | 表现 |
+|---|---|
+| 普通宝石 → EMPTY | 原有 340 ms 晶体碎裂 |
+| 普通宝石 → BOMB | 原宝石激活，碎片向心汇聚，光核中显现炸弹并回弹，合计 500 ms |
+| 类型不变 | 保留静态绘制，包括已有炸弹 |
+| BOMB → EMPTY 或其他不支持的变化 | 输出首个异常坐标及类型，整批拒绝，混合批次也不部分播放 |
+
+暂停、主动画忙碌、无差异或快照不支持时返回 `false`，本次请求不会产生完成通知。暂停时保留待办，恢复后重新检查。快照不支持时由控制器根据真实阶段处理，不能重复执行已完成的消除。
+
+成功后所有位置同步启动。无新炸弹时整批 340 ms，有一个或多个新炸弹时整批 500 ms，普通碎裂仍在第 340 ms 结束。期间 `animationBusy()` 为真、`swapBusy()` 为假。暂停冻结整批，取消清除覆盖层且不发完成信号。两者都保留输入模式及外部输入许可。
+
+正常结束先恢复真实棋盘，再发一次 `eliminationAnimationFinished()`。完成槽可同步保存消除后棋盘作为 `beforeFall`，按后端阶段获取下落和补充快照，调用 `playGravity()`。生成位置不一定是最终落点，无需单独调用生成动画。
 
 ### M4.2 下落
 
@@ -160,4 +175,4 @@ Hide 或最小化会自动暂停，重新显示且窗口不再最小化后才解
 1. 收到 `bombClicked` 后复核真实状态、阶段、输入许可、暂停及动画占用。调用 `game.clickBomb(position)`，被拒绝时不推进阶段。
 2. 接受后立即锁定输入。炸弹点击不扣步数，直接进入 ELIMINATING，跳过 SWAPPING、Forward 和 RoundTrip。
 3. 确认 ELIMINATING 后保存 `Board before = game.getBoard();`，调用一次 `game.nextStep();`，再保存 `Board after = game.getBoard();`。两份快照均为值副本。
-4. 后续由爆炸动画接收这对快照。当前普通消除接口尚不支持炸弹变化。完成后继续组合重力、匹配及级联。结算后按实际状态重新选择模式，再决定是否开放输入。
+4. 后续由爆炸动画接收这对快照。当前消除接口支持新炸弹生成，尚不支持已有炸弹引爆。完成后继续组合重力、匹配及级联。结算后按实际状态重新选择模式，再决定是否开放输入。

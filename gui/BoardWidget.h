@@ -96,6 +96,9 @@ private:
     };
     std::optional<Motion> motion_;
     QHash<int, GemType> disappearing_; // Row-major cell index -> original gem.
+    QHash<int, GemType> formingBombs_;
+    bool eliminating() const { return !disappearing_.isEmpty() || !formingBombs_.isEmpty(); }
+    void clearElimination();
     struct Fragment {
         QImage image;
         QPointF origin;
@@ -104,7 +107,7 @@ private:
     };
     QHash<GemType, QList<Fragment>> fragments_;
     static QList<Fragment> splitGem(GemType type);
-    void drawElimination(QPainter& painter, const QRectF& grid) const;
+    void drawShattering(QPainter& painter, const QRectF& grid, double ms) const;
     struct Fall {
         Position from, to;
         GemType type;
