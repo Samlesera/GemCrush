@@ -98,6 +98,7 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
         return false;
 
     QHash<int, GemType> changes, creations;
+    QSet<int> blasts;
     for (int row = 0; row < ROW; ++row) {
         for (int col = 0; col < COL; ++col) {
             const Position pos{row, col};
@@ -105,6 +106,10 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
             const GemType newGem = after.getGem(pos);
             if (oldGem == newGem)
                 continue;
+            if (oldGem == BOMB && newGem == EMPTY) {
+                blasts.insert(row * COL + col);
+                continue;
+            }
             if (oldGem < RED || oldGem > GREEN || (newGem != EMPTY && newGem != BOMB)) {
                 qWarning("Unsupported elimination at (%d,%d): %d -> %d", row, col, oldGem, newGem);
                 return false;
@@ -113,7 +118,7 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
             batch.insert(row * COL + col, oldGem);
         }
     }
-    if (changes.isEmpty() && creations.isEmpty())
+    if (changes.isEmpty() && creations.isEmpty() && blasts.isEmpty())
         return false;
 
     clearInteraction();
@@ -123,17 +128,21 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
     }
     disappearing_.swap(changes);
     formingBombs_.swap(creations);
+    blasts_.swap(blasts);
     prepareBeams(before);
     double last = 0;
     for (double delay : std::as_const(shatterDelays_))
         last = qMax(last, delay);
-    const int end = Theme::eliminationMs + qCeil(last);
+    int end = Theme::eliminationMs + qCeil(last);
+    if (!blasts_.isEmpty())
+        end = qMax(end, Theme::blastMs);
     startBatch(formingBombs_.isEmpty() ? end : qMax(end, Theme::creationMs));
     return true;
 }
 
 void BoardWidget::prepareBeams(const Board& before)
 {
+    // A direct bomb click starts on a settled board with no matches.
     Match match;
     SqList lines;
     if (!match.findMatch(before, lines))
@@ -163,7 +172,7 @@ void BoardWidget::prepareBeams(const Board& before)
             const int index = pos.row * COL + pos.col;
             if (before.getGem(pos) == EMPTY)
                 continue;
-            if (!disappearing_.contains(index) && !formingBombs_.contains(index))
+            if (!disappearing_.contains(index) && !formingBombs_.contains(index) && !blasts_.contains(index))
                 return;
             covered.insert(index);
             if (full && disappearing_.contains(index)) {
@@ -172,7 +181,11 @@ void BoardWidget::prepareBeams(const Board& before)
             }
         }
     }
-    if (beams.isEmpty() || covered.size() != disappearing_.size() + formingBombs_.size()
+    // Blast collateral can extend beyond a confirmed line. Require a bomb on
+    // the matched footprint before allowing any extra removals.
+    const bool mixed = covered.intersects(blasts_);
+    if (beams.isEmpty() || (!mixed && (!blasts_.isEmpty()
+        || covered.size() != disappearing_.size() + formingBombs_.size()))
         || intersections.size() != formingBombs_.size())
         return;
     for (int index : intersections)
@@ -261,6 +274,7 @@ QList<BoardWidget::Fragment> BoardWidget::splitGem(GemType type)
 
 void BoardWidget::clearElimination()
 {
+    blasts_.clear();
     beams_.clear();
     shatterDelays_.clear();
     disappearing_.clear();
@@ -932,7 +946,7 @@ void BoardWidget::paintEvent(QPaintEvent*)
             const QRectF cell = cellRect(grid, row, col);
             const Position pos{row, col};
             const int index = row * COL + col;
-            if (disappearing_.contains(index) || formingBombs_.contains(index) || fallCells_.contains(index))
+            if (blasts_.contains(index) || disappearing_.contains(index) || formingBombs_.contains(index) || fallCells_.contains(index))
                 continue;
             if (motion_ && (sameCell(pos, motion_->from) || sameCell(pos, motion_->to)))
                 continue;
@@ -961,6 +975,8 @@ void BoardWidget::paintEvent(QPaintEvent*)
             drawShattering(p, grid, ms);
         for (const MatchLine& beam : beams_)
             drawBeam(p, grid, beam, ms);
+        for (int index : blasts_)
+            drawBlast(p, cellRect(grid, index / COL, index % COL), ms);
         for (auto it = formingBombs_.cbegin(); it != formingBombs_.cend(); ++it) {
             const QRectF cell = cellRect(grid, it.key() / COL, it.key() % COL);
             drawBombCreation(p, cell, it.value(), ms);

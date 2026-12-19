@@ -96,11 +96,12 @@ private:
     };
     std::optional<Motion> motion_;
     QHash<int, GemType> disappearing_; // Row-major cell index -> original gem.
+    QSet<int> blasts_;
     QHash<int, GemType> formingBombs_;
     QList<MatchLine> beams_;
     QHash<int, double> shatterDelays_;
     void prepareBeams(const Board& before);
-    bool eliminating() const { return !disappearing_.isEmpty() || !formingBombs_.isEmpty(); }
+    bool eliminating() const { return !blasts_.isEmpty() || !disappearing_.isEmpty() || !formingBombs_.isEmpty(); }
     void clearElimination();
     struct Fragment {
         QImage image;

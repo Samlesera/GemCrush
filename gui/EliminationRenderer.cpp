@@ -158,3 +158,65 @@ void drawBombCreation(QPainter& p, const QRectF& cell, GemType original, double 
     }
     p.restore();
 }
+
+void drawBlast(QPainter& p, const QRectF& cell, double ms)
+{
+    if (ms >= Theme::blastMs)
+        return;
+    p.save();
+    p.translate(cell.center());
+    const double side = cell.width();
+    const double t = ms - Theme::blastChargeMs;
+    auto disk = [&](double radius, QColor center, QColor edge) {
+        QRadialGradient g(QPointF(), radius);
+        g.setColorAt(0, center);
+        g.setColorAt(.58, edge);
+        edge.setAlpha(0);
+        g.setColorAt(1, edge);
+        p.setPen(Qt::NoPen);
+        p.setBrush(g);
+        p.drawEllipse(QPointF(), radius, radius);
+    };
+    if (t < 0) {
+        const double u = ms / Theme::blastChargeMs;
+        const double size = side * (1 + .15 * u * u);
+        drawGem(p, QRectF(-size/2, -size/2, size, size), BOMB);
+        disk(side * .51, QColor(255,192,50,int(246*u)), QColor(255,52,4,int(183*u)));
+    } else {
+        const double u = t / (Theme::blastMs - Theme::blastChargeMs);
+        if (t < 140) {
+            const double fade = 1 - t/140;
+            disk(side * (.54 + .58*(1-fade)), QColor(255,255,211,int(255*fade)),
+                 QColor(255,144,18,int(224*fade)));
+        }
+        if (t >= 30 && t < 250) {
+            const double a = 1 - (t-30)/220;
+            const double r = side * (1.46 - 1.12*a*a);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(255,88,8,int(104*a)), side*.14*a));
+            p.drawEllipse(QPointF(), r, r);
+            p.setPen(QPen(QColor(255,222,108,int(236*a)), side*.045*a));
+            p.drawEllipse(QPointF(), r, r);
+        }
+        p.scale(side, side);
+        p.setOpacity(1-u*u);
+        for (int i=0; i<19; ++i) {
+            p.save();
+            p.translate(0,.58*u*u);
+            p.rotate(i*137.5);
+            const double d = .21 + (.62 + (i*7%11)*.1)*u*(2-u);
+            p.translate(d,0);
+            if (i%3 == 0) {
+                p.rotate(420*u+i*29);
+                p.setPen(Qt::NoPen);
+                p.setBrush(i%2 ? QColor(60,46,51) : QColor(255,170,54));
+                p.drawPolygon(QPolygonF{{-.08,-.02},{.025,-.055},{.078,.012},{-.02,.065}});
+            } else {
+                p.setPen(QPen(i%2 ? QColor(255,210,85) : QColor(255,104,24),.027,Qt::SolidLine,Qt::RoundCap));
+                p.drawLine(QPointF(), QPointF(-.21*(1-u),0));
+            }
+            p.restore();
+        }
+    }
+    p.restore();
+}
