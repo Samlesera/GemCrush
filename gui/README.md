@@ -1,10 +1,10 @@
 # GemCrush GUI
 
-GUI 模块已完成，正式 GameController 尚待对接。先读[中文交接指南](../docs/GUI_INTEGRATION.md)，再看[完整可玩示例](../examples/GuiIntegrationExample.cpp)。
+GUI 模块已完成，正式 GameController 已在 `controller/` 对接，正式入口为 `gui/main.cpp`。先读[中文交接指南](../docs/GUI_INTEGRATION.md)，再看[完整可玩示例](../examples/GuiIntegrationExample.cpp)。
 
-- 默认目标 `GemCrushGui` 使用 `gui/main.cpp`，仅展示棋盘和输入反馈。
-- 可选目标 `GuiIntegrationExample` 从主菜单进入真实关卡，包含菜单、动画调度和结算。构建命令见交接指南。
-- 无效交换是否扣步由后端决定，后续可能调整。GUI 只读取 `Game::getStep()`，不自行扣步或补步。
+- 默认目标 `GemCrushGui` 从主菜单开始完整对局：主界面、游戏说明、暂停、胜负结算、自动切关和炸弹操作都已接入。
+- 可选目标 `GuiIntegrationExample` 是与正式控制器对应的可玩参考实现，构建命令见交接指南。
+- 当前后端规则：相邻异色普通宝石的交换如果没有形成匹配，会扣除 1 步并进入检查阶段；越界、非相邻、同格、空格、炸弹、同色输入不扣步。界面只读取 `Game::getStep()`，不自行扣步或补步。
 
 在项目根目录打开 PowerShell。以下命令使用 Qt 6.11.2 Widgets、配套的 MinGW 13.1 和 CMake 3.30.5，按 C++17 构建。其他机器请调整前三个路径。PATH 仅在当前会话生效。
 
@@ -25,9 +25,10 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 & $cmake --build build --parallel 4
 .\build\GemCrushGui.exe
 .\build\GemCrushConsole.exe
+.\build\GemCrushGuiSmoke.exe play
 ```
 
-两个程序都链接静态库 GemCrushCore。GUI 打开标题为 GemCrush 的主窗口，显示由 Board::initBoard() 初始化的只读棋盘。缩放窗口不会重新生成棋盘。新开终端时先重新执行环境准备，以便加载 Qt 和 MinGW 运行库。
+三个程序都链接静态库 GemCrushCore。GUI 打开完整游戏窗口（`Game` + `MainWindow` + `GameController`），从主菜单进入五个关卡；关卡表会在构建时复制到构建目录的 `data/levels.txt`。`GemCrushGuiSmoke` 是自动集成冒烟测试（可加 `play` 自动打第一关）。新开终端时先重新执行环境准备，以便加载 Qt 和 MinGW 运行库。
 
 ## 仅构建控制台
 
@@ -46,11 +47,11 @@ $options = @('-G', 'MinGW Makefiles', "-DCMAKE_CXX_COMPILER=$mingw/g++.exe", "-D
 - 悬停提亮格子背景。左键点击普通宝石选中，再次点击取消。点击不相邻的普通宝石可转移选择。
 - 连续点击相邻普通宝石，或从普通宝石按住左键沿主方向拖动至少一格边长的 20% 后松开，控件发出一次 `swapRequested(Position from, Position to)`。长拖动只指向相邻一格，水平和竖直位移相等时取消。
 - 点击棋盘外部或空格清除选择。拖出棋盘会取消本次手势。窗口失焦会清除交互状态。
-- 炸弹点击见 M4.7。正式入口尚未连接后端操作，发出信号不会改变棋盘。
+- 炸弹点击见 M4.7。正式入口（`gui/main.cpp` + `GameController`）已经连接后端，输入会驱动真实对局。
 
 ## M3.2 交换动画
 
-正式入口仍只发出输入意图。外部控制器在 GUI 线程调用
+控件只发出输入意图。正式入口由 `controller/GameController` 接收信号并调用后端；外部控制器在 GUI 线程调用
 `playSwap(from, to, first, second, mode)`，传入交换前的两个位置及其原始宝石类型。
 返回值仅说明动画是否启动。暂停、忙碌或坐标不相邻时返回 false，不排队。
 

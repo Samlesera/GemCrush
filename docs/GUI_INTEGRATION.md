@@ -1,6 +1,8 @@
 # GemCrush GUI 对接指南
 
-先运行[可玩示例](../examples/GuiIntegrationExample.cpp)，再按 `IntegrationExample` 的构造函数 → `advance()` → `refresh()` 阅读。分别看信号如何连接、阶段如何推进、何时恢复玩家输入。示例供编写 GameController 时参考，不参与正式入口。
+正式的前后端控制器已经实现：见 [controller/GameController.h](../controller/GameController.h) 与 [controller/GameController.cpp](../controller/GameController.cpp)，正式入口为 [gui/main.cpp](../gui/main.cpp)。它按本指南和下方的可玩示例整理而成。
+
+先运行[可玩示例](../examples/GuiIntegrationExample.cpp)，再按 `IntegrationExample` 的构造函数 → `advance()` → `refresh()` 阅读。分别看信号如何连接、阶段如何推进、何时恢复玩家输入。示例本身不参与正式入口，保留作参考。
 
 ## 1. 构建和运行
 
@@ -17,34 +19,32 @@ $options=@('-G','MinGW Makefiles',"-DCMAKE_CXX_COMPILER=$mingw/g++.exe","-DCMAKE
 .\build-m53\GuiIntegrationExample.exe
 ```
 
-示例默认关闭。CMake 将关卡表放在可执行文件旁的 `data/levels.txt`。点「开始游戏」进入第一关。P 暂停或恢复，R 重开当前关，Esc 退出。默认构建方法见 [GUI README](../gui/README.md)。
+示例默认关闭。CMake 将关卡表放在可执行文件旁的 `data/levels.txt`。点「开始游戏」进入第一关。P 暂停或恢复，R 重开当前关，Esc 退出。默认构建方法见 [GUI README](../gui/README.md)；正式目标 `GemCrushGui` 已经接入 `controller/GameController`，该示例只作参考。
 
 ## 2. 入口与对象所有权
 
 | 文件 | 职责 |
 |---|---|
-| [gui/main.cpp](../gui/main.cpp) | 当前正式入口只展示初始化棋盘，尚未连接游戏流程 |
+| [gui/main.cpp](../gui/main.cpp) | 正式入口：创建 `Game`、`MainWindow` 和 `GameController`，显示主菜单 |
+| [controller/GameController.h](../controller/GameController.h) | 正式前后端控制器：菜单/暂停/重开、交换与炸弹输入、阶段动画接力、自动切关 |
 | [MainWindow](../gui/MainWindow.h) | 主界面、信息栏、菜单和结算，拥有 BoardWidget 子控件 |
 | [BoardWidget](../gui/BoardWidget.h) | 只读显示棋盘，接收鼠标输入，播放动画 |
 | GemRenderer、EliminationRenderer、Theme | 宝石、消除特效及视觉参数，无需控制器直接调用 |
 | [Game](../core/Game.h) | 持有棋盘，判定操作、推进阶段、维护步数与关卡 |
 
-建议正式入口按下面顺序创建对象。先创建的局部对象后析构，窗口销毁前真实棋盘必须一直有效。
+正式入口按下面顺序创建对象。先创建的局部对象后析构，窗口销毁前真实棋盘必须一直有效。
 
 ```cpp
 QApplication app(argc, argv);
 std::srand(unsigned(std::time(nullptr)));  // 进程内一次
 Game game{Level{}};                       // 占位，开始游戏时加载关卡
 MainWindow window(game.getBoard());
-auto& board = *window.boardWidget();
-// 在这里创建长期存活的控制器，连接信号。不要手动 delete board。
-board.setInputEnabled(false);
-window.showResult(MainWindow::Result::Menu);
+GameController controller(game, window);  // 连接窗口和棋盘信号，初始显示主菜单
 window.show();
 return app.exec();
 ```
 
-`MainWindow(const Board&, QWidget* parent = nullptr)` 把棋盘交给同样借用引用的 `BoardWidget`。不要传局部棋盘副本或为切关替换 Game 对象。所有界面调用在 GUI 线程执行，连接一次即可。
+`MainWindow(const Board&, QWidget* parent = nullptr)` 把棋盘交给同样借用引用的 `BoardWidget`。不要传局部棋盘副本或为切关替换 Game 对象。所有界面调用在 GUI 线程执行，连接一次即可。控制器构造时已禁用输入并切到主菜单；`GameController` 必须比 `MainWindow` 和 `Game` 先析构（上面声明的局部变量正好满足）。
 
 ## 3. 主窗口与菜单
 
@@ -86,7 +86,7 @@ board.update();
 
 1. 收到 `swapRequested(Position from, Position to)`，确认 Normal 且就绪。锁输入，读取交换前的两个 GemType，再调用一次 `game.moveGem(from,to)`。
 2. 返回 true 时后端进入 SWAPPING。调用 `board.playSwap(from,to,first,second,BoardWidget::SwapMode::Forward)`。收到 `swapAnimationFinished()` 后，**先在 SWAPPING 调用一次 game.nextStep() 完成真实交换，再调用 board.releaseSwapFrame()**，随后推进 MATCHING。过早释放会闪回，漏释放会一直忙。
-3. 返回 false 时示例用同一组参数播放 RoundTrip，完成后刷新，不执行真实交换。Reverse 可单独从对调位置返回。两种返回动画均自动释放终帧。无效交换是否扣步由 Game 决定，可能调整，界面只读步数。
+3. 返回 false 时示例用同一组参数播放 RoundTrip，完成后刷新，不执行真实交换。Reverse 可单独从对调位置返回。两种返回动画均自动释放终帧。**当前后端规则**：相邻异色普通宝石的交换如果没有形成匹配，`Game::moveGem()` 会扣除 1 步、阶段进入 `CHECKING` 并返回 `false`；界面照常播放 RoundTrip，结束后沿用 `CHECKING` 流程处理胜负/死局。越界、非相邻、空格、炸弹、同色输入不扣步、不改变阶段。界面只读取 `Game::getStep()`。
 4. 收到 `bombClicked(Position position)` 时复核就绪状态。若 `game.clickBomb(position)` 返回 false，立即返回。接受后锁输入，直接处理 ELIMINATING，跳过交换。
 
 ## 5. 快照和动画接力

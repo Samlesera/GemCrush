@@ -1,24 +1,21 @@
-#include "BoardWidget.h"
-#include "Board.h"
-#include "Theme.h"
+#include "GameController.h"
+#include "Game.h"
+#include "MainWindow.h"
 
 #include <QApplication>
-#include <QMainWindow>
 #include <cstdlib>
 #include <ctime>
 
-int main(int argc, char *argv[])
+int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
     std::srand(static_cast<unsigned int>(std::time(nullptr)));
-    Board board;
-    board.initBoard();
 
-    QMainWindow window;
-    window.setWindowTitle(QStringLiteral("GemCrush"));
-    window.setCentralWidget(new BoardWidget(board, &window));
-    window.setMinimumSize(Theme::minimumWindow);
-    window.resize(Theme::initialWindow);
+    // 声明顺序保证：controller 先析构，随后窗口，最后棋盘；窗口销毁前棋盘一直有效。
+    Game game{Level{}};
+    MainWindow window(game.getBoard());
+    GameController controller(game, window);
+
     window.show();
     return app.exec();
 }

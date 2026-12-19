@@ -1,0 +1,25 @@
+﻿[PASS] window creates BoardWidget
+[PASS] initial game state is idle
+[PASS] startRequested enters level 1
+[PASS] level 1 is ready for input
+[PASS] find a valid swap
+[PASS] valid swap animation chain settles
+[PASS] valid swap consumes exactly one step
+[PASS] valid swap scores
+[PASS] valid swap changes the board
+[PASS] find an invalid adjacent swap
+[PASS] invalid swap feedback settles
+[PASS] invalid swap consumes exactly one step
+[PASS] invalid swap keeps score and board
+[PASS] pauseRequested pauses animations
+[PASS] resumeRequested resumes animations
+[PASS] resumed game is ready
+[PASS] restartRequested returns to playing
+[PASS] restartRequested resets score and steps
+[PASS] restart leaves input ready
+[PASS] menuRequested leaves the backend settled
+[PASS] auto-play starts at level 1
+auto-play level 1: status=2 actions=8 steps=12 score=1270
+[PASS] auto-play reaches level 1 win
+[PASS] auto transition enters level 2
+FAILURES: 0

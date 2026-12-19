@@ -896,8 +896,15 @@ void playGame()
             }
             if(!game.moveGem(a, b))
             {
-                printf("Invalid move. No step used.\n");
-                continue;
+                if(game.getPhase() == CHECKING)
+                {
+                    printf("Invalid move. One step used.\n");
+                }
+                else
+                {
+                    printf("Invalid move. No step used.\n");
+                    continue;
+                }
             }
         }
 
@@ -1081,9 +1088,12 @@ void testGame()
     check(!game.moveGem(pos(0,0), pos(-1,0)) && !game.moveGem(pos(0,0), pos(1,1)),
           "Out-of-bounds and diagonal input");
     check(findTestPair(before, false, a, b) && !game.moveGem(a, b) &&
-          game.getStep() == 20 && game.getScore() == 0 &&
-          game.getPhase() == WAIT_INPUT && sameBoard(before, game.getBoard()),
-          "Invalid move is free");
+          game.getStep() == 19 && game.getScore() == 0 &&
+          game.getPhase() == CHECKING && sameBoard(before, game.getBoard()),
+          "Invalid move costs one step");
+    game.nextStep();
+    check(game.getPhase() == WAIT_INPUT && game.getStep() == 19 && game.getScore() == 0,
+          "Invalid move settles through CHECKING");
     check(verifyTurn(game, false), "Phases, blocked input, score, goals and one step");
     check(verifyTurn(game, false), "Next move resets chain and keeps score");
     game.restart();

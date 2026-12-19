@@ -65,6 +65,8 @@ class Game
 		void restart();
 		
 		//12.子函数4：接收玩家交换操作
+		// 相邻异色普通宝石交换后即使没有匹配也扣一步并进入 CHECKING（返回 false）；
+		// 越界、非相邻、空格、炸弹、同色输入不扣步。
 		bool moveGem(Position a,Position b);
 		
 		//13.子函数5：执行下一阶段
