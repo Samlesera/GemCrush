@@ -9,7 +9,7 @@
 [PASS] valid swap changes the board
 [PASS] find an invalid adjacent swap
 [PASS] invalid swap feedback settles
-[PASS] invalid swap consumes exactly one step
+[PASS] invalid swap keeps the step count
 [PASS] invalid swap keeps score and board
 [PASS] pauseRequested pauses animations
 [PASS] resumeRequested resumes animations

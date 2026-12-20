@@ -86,7 +86,7 @@ board.update();
 
 1. 收到 `swapRequested(Position from, Position to)`，确认 Normal 且就绪。锁输入，读取交换前的两个 GemType，再调用一次 `game.moveGem(from,to)`。
 2. 返回 true 时后端进入 SWAPPING。调用 `board.playSwap(from,to,first,second,BoardWidget::SwapMode::Forward)`。收到 `swapAnimationFinished()` 后，**先在 SWAPPING 调用一次 game.nextStep() 完成真实交换，再调用 board.releaseSwapFrame()**，随后推进 MATCHING。过早释放会闪回，漏释放会一直忙。
-3. 返回 false 时示例用同一组参数播放 RoundTrip，完成后刷新，不执行真实交换。Reverse 可单独从对调位置返回。两种返回动画均自动释放终帧。**当前后端规则**：相邻异色普通宝石的交换如果没有形成匹配，`Game::moveGem()` 会扣除 1 步、阶段进入 `CHECKING` 并返回 `false`；界面照常播放 RoundTrip，结束后沿用 `CHECKING` 流程处理胜负/死局。越界、非相邻、空格、炸弹、同色输入不扣步、不改变阶段。界面只读取 `Game::getStep()`。
+3. 返回 false 时示例用同一组参数播放 RoundTrip，完成后刷新，不执行真实交换。Reverse 可单独从对调位置返回。两种返回动画均自动释放终帧。**当前后端规则**：无效交换不扣步，`Game::moveGem()` 返回 `false` 且阶段保持在 `WAIT_INPUT`；界面只读取 `Game::getStep()`。只有有效交换才扣 1 步。
 4. 收到 `bombClicked(Position position)` 时复核就绪状态。若 `game.clickBomb(position)` 返回 false，立即返回。接受后锁输入，直接处理 ELIMINATING，跳过交换。
 
 ## 5. 快照和动画接力
