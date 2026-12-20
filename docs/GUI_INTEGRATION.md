@@ -84,6 +84,8 @@ board.update();
 
 菜单、重置、待播放、暂停、动画和级联时保持锁定。收到信号再次检查状态，参见 `allowed()` 和 `ready()`。
 
+**步数交接**：`game.moveGem(from, to)` 返回时，步数已由后端结算。GameController 收到交换请求和动画完成信号时都不额外扣步或补步。无效交换播放 RoundTrip 后，剩余步数应与操作前一致。
+
 1. 收到 `swapRequested(Position from, Position to)`，确认 Normal 且就绪。锁输入，读取交换前的两个 GemType，再调用一次 `game.moveGem(from,to)`。
 2. 返回 true 时后端进入 SWAPPING。调用 `board.playSwap(from,to,first,second,BoardWidget::SwapMode::Forward)`。收到 `swapAnimationFinished()` 后，**先在 SWAPPING 调用一次 game.nextStep() 完成真实交换，再调用 board.releaseSwapFrame()**，随后推进 MATCHING。过早释放会闪回，漏释放会一直忙。
 3. 返回 false 时示例用同一组参数播放 RoundTrip，完成后刷新，不执行真实交换。Reverse 可单独从对调位置返回。两种返回动画均自动释放终帧。**当前后端规则**：无效交换不扣步，`Game::moveGem()` 返回 `false` 且阶段保持在 `WAIT_INPUT`；界面只读取 `Game::getStep()`。只有有效交换才扣 1 步。
