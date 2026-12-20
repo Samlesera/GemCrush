@@ -220,7 +220,7 @@ int main(int argc, char** argv)
     const int invalidScore = game.getScore();
     board->swapRequested(ia, ib);
     check(waitIdle(game, *board, 6000), "invalid swap feedback settles");
-    check(game.getStep() == invalidSteps - 1, "invalid swap consumes exactly one step");
+    check(game.getStep() == invalidSteps, "invalid swap keeps the step count");
     check(game.getScore() == invalidScore && sameBoard(invalidBefore, game.getBoard()),
           "invalid swap keeps score and board");
 
