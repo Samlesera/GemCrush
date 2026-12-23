@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/audio">
+        <file alias="match.wav">assets/audio/match.wav</file>
+        <file alias="beam.wav">assets/audio/beam.wav</file>
+        <file alias="bomb_create.wav">assets/audio/bomb_create.wav</file>
+        <file alias="bomb_explode.wav">assets/audio/bomb_explode.wav</file>
+    </qresource>
+</RCC>

@@ -9,6 +9,7 @@
 #include <optional>
 
 class Board;
+class SoundManager;
 class QVariantAnimation;
 class QSequentialAnimationGroup;
 
@@ -59,6 +60,7 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
+    SoundManager* sounds_;
     QRectF boardRect() const;
     static QRectF cellRect(const QRectF& grid, int row, int col);
 

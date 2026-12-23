@@ -1,4 +1,5 @@
 #include "BoardWidget.h"
+#include "SoundManager.h"
 #include "Board.h"
 #include "GemRenderer.h"
 #include "Match.h"
@@ -20,7 +21,8 @@ bool sameCell(Position a, Position b)
 }
 
 BoardWidget::BoardWidget(const Board& board, QWidget* parent)
-    : QWidget(parent), timeline_(new QSequentialAnimationGroup(this)), board_(board)
+    : QWidget(parent), sounds_(new SoundManager(this)),
+      timeline_(new QSequentialAnimationGroup(this)), board_(board)
 {
     setMouseTracking(true);
     auto colors = palette();
@@ -141,6 +143,9 @@ bool BoardWidget::playElimination(const Board& before, const Board& after)
     if (!blasts_.isEmpty())
         end = qMax(end, Theme::blastMs);
     startBatch(formingBombs_.isEmpty() ? end : qMax(end, Theme::creationMs));
+    sounds_->play(!blasts_.isEmpty() ? SoundManager::Explode :
+                  !formingBombs_.isEmpty() ? SoundManager::Create :
+                  !beams_.isEmpty() ? SoundManager::Beam : SoundManager::Match);
     return true;
 }
 
@@ -544,6 +549,7 @@ void BoardWidget::setInputEnabled(bool enabled)
 
 void BoardWidget::cancelAllAnimations()
 {
+    sounds_->stop();
     timeline_->stop();
     motion_.reset();
     clearElimination();
@@ -730,6 +736,7 @@ void BoardWidget::syncPause()
         return;
     paused_ = pause;
     if (paused_) {
+        sounds_->stop();
         clearInteraction();
         if (timeline_->state() == QAbstractAnimation::Running)
             timeline_->pause();

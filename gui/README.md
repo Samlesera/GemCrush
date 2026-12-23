@@ -10,6 +10,8 @@ GUI 模块已完成，正式 GameController 已在 `controller/` 对接，正式
 
 ## 环境准备
 
+GUI、集成冒烟程序和可玩示例需要同一套 Qt 6 Widgets、Multimedia 及匹配的 MinGW。若找不到 Qt6Multimedia，请通过 Qt Maintenance Tool 为对应版本和架构添加 Qt Multimedia，再重新配置。纯控制台构建保持两个 GUI 选项关闭即可。
+
 ```powershell
 $qt='C:/Tools/Qt/6.11.2/mingw_64'
 $mingw='C:/Tools/Qt/Tools/mingw1310_64/bin'
@@ -184,3 +186,17 @@ Hide 或最小化会自动暂停，重新显示且窗口不再最小化后才解
 2. 接受后立即锁定输入。炸弹点击不扣步数，直接进入 ELIMINATING，跳过 SWAPPING、Forward 和 RoundTrip。
 3. 确认 ELIMINATING 后保存 `Board before = game.getBoard();`，调用一次 `game.nextStep();`，再保存 `Board after = game.getBoard();`。两份快照均为值副本。
 4. 将这对快照交给 `playElimination(before, after)` 播放爆炸及连锁爆炸。完成后继续组合重力、匹配及级联。结算后按实际状态重新选择模式，再决定是否开放输入。
+
+## 消除音效与 Windows 部署
+
+[素材来源及 CC0 授权](assets/audio/README.md)。每个 BoardWidget 创建一个 SoundManager，预加载四个 QSoundEffect。默认音量在 SoundManager.cpp 的 volume 统一调整，当前为 0.45。资源未就绪时跳过当次播放，不阻塞动画。
+
+每次 playElimination 成功启动只播放一段，优先顺序为爆炸、生成炸弹、光束、普通消除。级联的下一批可再次触发。暂停、取消、重启和返回菜单会停止播放，恢复不补播。控制器无需额外触发。
+
+在已执行环境准备及默认构建的 PowerShell 中部署 Release 版：
+
+```powershell
+& "$qt/bin/windeployqt.exe" --release --compiler-runtime --no-translations .\build\GemCrushGui.exe
+```
+
+分发时保留程序旁的 data/levels.txt、MinGW 运行库、Qt6Multimedia.dll、platforms、multimedia 及部署工具复制的依赖（包括对应版本的 FFmpeg DLL）。WAV 已通过 audio.qrc 嵌入，无需复制音频目录。缺失运行库会影响程序启动，资源加载失败则只影响音效。
